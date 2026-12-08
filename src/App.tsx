@@ -65,6 +65,10 @@ import {
   DEFAULT_WORK_SCHEDULE,
   SAVE_SLOTS_STORAGE_KEY,
   SAVE_STORAGE_KEY,
+  WAREHOUSE_ANNEX_DAILY_RENT,
+  WAREHOUSE_ANNEX_DISPATCH,
+  WAREHOUSE_ANNEX_MIN_LEVEL,
+  WAREHOUSE_ANNEX_SLOTS,
   advanceSimulationDay,
   calculateCompanyValuation,
   createCashTx,
@@ -74,10 +78,12 @@ import {
   getCashDiagnosis,
   getEmpire,
   getEmpireBonuses,
+  getNextWarehouseAnnexCost,
   getSupplierDeliveryInfo,
   getSupplierUnitPrice,
   getUsedWarehouseSlots,
   getWarehouseCapacity,
+  getWarehouseCapacityMultiplier,
   getWorkSchedule,
   isShiftOpen,
   simulateIntradayTick,
@@ -136,6 +142,7 @@ function hydrateGameState(parsed: Partial<GameState>): GameState {
     brandAwareness: safeNum(parsed.brandAwareness, base.brandAwareness),
     customerRating: safeNum(parsed.customerRating, base.customerRating),
     warehouseLevel: Math.max(1, Math.floor(safeNum(parsed.warehouseLevel, base.warehouseLevel))),
+    warehouseAnnexes: Math.max(0, Math.floor(safeNum(parsed.warehouseAnnexes, 0))),
     storeLevel: Math.max(1, Math.floor(safeNum(parsed.storeLevel, base.storeLevel))),
     founderEquityPercent: safeNum(parsed.founderEquityPercent, base.founderEquityPercent),
     storeConfig: { ...base.storeConfig, ...(parsed.storeConfig ?? {}) },
@@ -828,7 +835,50 @@ export default function App() {
       {
         id: `wh_up_${Date.now()}`,
         title: `Armazém atualizado: ${nextTier.name}`,
-        detail: `Nova capacidade: ${nextTier.capacity} slots de armazenamento.`,
+        detail: `Nova capacidade base: ${nextTier.capacity.toLocaleString('pt-PT')} slots de armazenamento.`,
+        tone: 'success',
+      },
+    ]);
+  };
+
+  const handleBuildWarehouseAnnex = () => {
+    if (!ensureWorkingHours()) return;
+    if (state.warehouseLevel < WAREHOUSE_ANNEX_MIN_LEVEL) return;
+    const currentAnnexes = state.warehouseAnnexes ?? 0;
+    const cost = getNextWarehouseAnnexCost(currentAnnexes);
+    if (state.cash < cost) return;
+    const effectiveSlots = Math.round(
+      WAREHOUSE_ANNEX_SLOTS * getWarehouseCapacityMultiplier(state)
+    );
+
+    playSound('upgrade', state.soundEnabled);
+    setState((prev) => {
+      const nextAnnexes = (prev.warehouseAnnexes ?? 0) + 1;
+      const nextCash = Math.round((prev.cash - cost) * 100) / 100;
+      return {
+        ...prev,
+        cash: nextCash,
+        warehouseAnnexes: nextAnnexes,
+        xp: prev.xp + 250,
+        cashLedger: [
+          createCashTx(
+            prev.day,
+            'upgrades',
+            `Anexo Logístico Modular #${nextAnnexes}`,
+            `+${effectiveSlots.toLocaleString('pt-PT')} slots · +${WAREHOUSE_ANNEX_DISPATCH} enc./dia · Renda +${formatCurrency(WAREHOUSE_ANNEX_DAILY_RENT)}/dia`,
+            -cost,
+            nextCash
+          ),
+          ...(prev.cashLedger ?? []),
+        ].slice(0, 100),
+      };
+    });
+
+    pushToasts([
+      {
+        id: `wh_annex_${Date.now()}`,
+        title: `Anexo Modular #${currentAnnexes + 1} construído!`,
+        detail: `+${effectiveSlots.toLocaleString('pt-PT')} slots e +${WAREHOUSE_ANNEX_DISPATCH} encomendas/dia de expedição.`,
         tone: 'success',
       },
     ]);
@@ -2912,6 +2962,7 @@ export default function App() {
             <WarehousePanel
               state={state}
               onUpgradeWarehouse={handleUpgradeWarehouse}
+              onBuildWarehouseAnnex={handleBuildWarehouseAnnex}
               onBuyWarehouseUpgrade={handleBuyWarehouseUpgrade}
               onSelectCarrier={handleSelectCarrier}
               onUnlockMarket={handleUnlockMarket}

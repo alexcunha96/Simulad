@@ -388,8 +388,27 @@ export function getActiveCarrier(state: GameState): CarrierContractDef {
   );
 }
 
+export const WAREHOUSE_ANNEX_MIN_LEVEL = 5;
+export const WAREHOUSE_ANNEX_SLOTS = 10000;
+export const WAREHOUSE_ANNEX_DISPATCH = 1200;
+export const WAREHOUSE_ANNEX_DAILY_RENT = 320;
+
+export function getNextWarehouseAnnexCost(currentAnnexes: number): number {
+  return Math.round(120000 * Math.pow(1.22, Math.max(0, currentAnnexes)));
+}
+
+export function getWarehouseCapacityMultiplier(state: GameState): number {
+  const bonus = (state.purchasedWarehouseUpgrades ?? []).reduce((sum, id) => {
+    const def = WAREHOUSE_UPGRADES.find((u) => u.id === id);
+    return sum + (def?.capacityMultiplierBonus ?? 0);
+  }, 0);
+  return Math.round((1 + bonus) * 100) / 100;
+}
+
 export function getWarehouseCapacity(state: GameState): number {
-  return getWarehouseTier(state.warehouseLevel).capacity;
+  const baseSlots = getWarehouseTier(state.warehouseLevel).capacity;
+  const annexSlots = (state.warehouseAnnexes ?? 0) * WAREHOUSE_ANNEX_SLOTS;
+  return Math.round((baseSlots + annexSlots) * getWarehouseCapacityMultiplier(state));
 }
 
 export function getUsedWarehouseSlots(state: GameState): number {
@@ -618,6 +637,7 @@ export function generateB2BContract(state: GameState, day: number): B2BContract 
 
 export function getDailyDispatchCapacity(state: GameState): number {
   const base = getWarehouseTier(state.warehouseLevel).baseDispatchLimit;
+  const annexBonus = (state.warehouseAnnexes ?? 0) * WAREHOUSE_ANNEX_DISPATCH;
   const staffBonus = state.staffLevels.armazem * 35;
   const upgradeBonus = state.purchasedWarehouseUpgrades.reduce((acc, id) => {
     const def = WAREHOUSE_UPGRADES.find((u) => u.id === id);
@@ -628,7 +648,7 @@ export function getDailyDispatchCapacity(state: GameState): number {
   return Math.max(
     5,
     Math.round(
-      (base + staffBonus + upgradeBonus) *
+      (base + annexBonus + staffBonus + upgradeBonus) *
         scheduleImpact.dispatchMultiplier *
         empBonus.dispatchBonusMult
     )
@@ -698,7 +718,8 @@ export function calculateCompanyValuation(state: GameState): number {
     SUPPLIER_LOGISTICS_TIERS.filter(
       (lt) => lt.level <= (state.supplierLogisticsLevel ?? 1)
     ).reduce((s, lt) => s + lt.upgradeCost, 0) *
-      0.8;
+      0.8 +
+    (state.warehouseAnnexes ?? 0) * 110000;
   const brandEquity = state.brandAwareness * 380 + (state.emailSubscribers ?? 0) * 8;
   const acquiredEquity = (state.competitors ?? [])
     .filter((c) => c.acquired)
@@ -767,6 +788,8 @@ export function getPlayerMarketShare(state: GameState): {
 }
 
 export function getVolumeDiscountRate(quantity: number): number {
+  if (quantity >= 400) return 0.24;
+  if (quantity >= 150) return 0.21;
   if (quantity >= 50) return 0.18;
   if (quantity >= 25) return 0.12;
   if (quantity >= 10) return 0.06;
@@ -887,7 +910,9 @@ export function getDailyFixedCosts(state: GameState): {
   loanPayments: number;
   total: number;
 } {
-  const warehouseRent = getWarehouseTier(state.warehouseLevel).dailyRent;
+  const warehouseRent =
+    getWarehouseTier(state.warehouseLevel).dailyRent +
+    (state.warehouseAnnexes ?? 0) * WAREHOUSE_ANNEX_DAILY_RENT;
   const warehouseUpgrades = state.purchasedWarehouseUpgrades.reduce((sum, id) => {
     const def = WAREHOUSE_UPGRADES.find((u) => u.id === id);
     return sum + (def ? def.dailyUpkeep : 0);

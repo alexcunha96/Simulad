@@ -121,6 +121,7 @@ export interface WarehouseUpgradeDef {
   effectLabel: string;
   dispatchBonus: number;
   returnReduction: number;
+  capacityMultiplierBonus?: number;
   unlocksAutoRestock?: boolean;
 }
 
@@ -663,6 +664,7 @@ export interface GameState {
   brandAwareness: number; // 0 a 100
   customerRating: number; // 1.0 a 5.0
   warehouseLevel: number;
+  warehouseAnnexes?: number;
   supplierLogisticsLevel: number;
   purchasedWarehouseUpgrades: string[];
   activeCarrierId: string;

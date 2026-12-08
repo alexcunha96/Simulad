@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import {
   ArrowUpCircle,
+  Boxes,
   Check,
   Globe2,
   Lock,
   Package,
+  Plus,
   RefreshCw,
   Trash2,
   Truck,
@@ -19,13 +21,19 @@ import {
   WAREHOUSE_UPGRADES,
 } from '../data/gameData';
 import {
+  WAREHOUSE_ANNEX_DAILY_RENT,
+  WAREHOUSE_ANNEX_DISPATCH,
+  WAREHOUSE_ANNEX_MIN_LEVEL,
+  WAREHOUSE_ANNEX_SLOTS,
   getActiveCarrier,
   getAllProducts,
   getDailyDispatchCapacity,
   getIncomingWarehouseSlots,
   getMarketsTrafficMultiplier,
+  getNextWarehouseAnnexCost,
   getUsedWarehouseSlots,
   getWarehouseCapacity,
+  getWarehouseCapacityMultiplier,
   getWarehouseTier,
   hasAutoRestock,
 } from '../engine/simulation';
@@ -34,9 +42,25 @@ import { formatCurrency, formatNumber } from '../utils/format';
 import { ProductIcon } from './ProductIcon';
 import { SafeImage } from './SafeImage';
 
+const WMS_PRESETS: { threshold: number; qty: number }[] = [
+  { threshold: 0, qty: 15 },
+  { threshold: 8, qty: 15 },
+  { threshold: 30, qty: 75 },
+  { threshold: 100, qty: 250 },
+  { threshold: 300, qty: 800 },
+];
+
+function getNextWmsPreset(currentThreshold: number): { threshold: number; qty: number } {
+  if (currentThreshold <= 0) return WMS_PRESETS[1];
+  const idx = WMS_PRESETS.findIndex((p) => p.threshold === currentThreshold);
+  if (idx === -1 || idx >= WMS_PRESETS.length - 1) return WMS_PRESETS[0];
+  return WMS_PRESETS[idx + 1];
+}
+
 interface WarehousePanelProps {
   state: GameState;
   onUpgradeWarehouse: () => void;
+  onBuildWarehouseAnnex: () => void;
   onBuyWarehouseUpgrade: (upgradeId: string) => void;
   onSelectCarrier: (carrierId: string) => void;
   onUnlockMarket: (marketId: string) => void;
@@ -48,6 +72,7 @@ interface WarehousePanelProps {
 export function WarehousePanel({
   state,
   onUpgradeWarehouse,
+  onBuildWarehouseAnnex,
   onBuyWarehouseUpgrade,
   onSelectCarrier,
   onUnlockMarket,
@@ -60,6 +85,12 @@ export function WarehousePanel({
   const allProducts = getAllProducts(state);
   const currentTier = getWarehouseTier(state.warehouseLevel);
   const nextTier = WAREHOUSE_TIERS.find((w) => w.level === state.warehouseLevel + 1);
+  const annexes = state.warehouseAnnexes ?? 0;
+  const capacityMult = getWarehouseCapacityMultiplier(state);
+  const nextAnnexCost = getNextWarehouseAnnexCost(annexes);
+  const effectiveAnnexSlots = Math.round(WAREHOUSE_ANNEX_SLOTS * capacityMult);
+  const canBuildAnnex =
+    state.warehouseLevel >= WAREHOUSE_ANNEX_MIN_LEVEL && state.cash >= nextAnnexCost;
   const activeCarrier = getActiveCarrier(state);
   const capacity = getWarehouseCapacity(state);
   const usedSlots = getUsedWarehouseSlots(state);
@@ -105,8 +136,10 @@ export function WarehousePanel({
           />
           <div className="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-slate-950/15 to-transparent flex flex-col justify-end p-6 text-white">
             <span className="text-xs font-medium text-slate-200">
-              Nível {currentTier.level} de {WAREHOUSE_TIERS.length} · Renda{' '}
-              {formatCurrency(currentTier.dailyRent)}/dia · {activeCarrier.name}
+              Nível {currentTier.level} de {WAREHOUSE_TIERS.length}
+              {annexes > 0 ? ` + ${annexes} ${annexes === 1 ? 'Anexo' : 'Anexos'}` : ''}
+              {capacityMult > 1 ? ` (${capacityMult}x densidade)` : ''} · Renda{' '}
+              {formatCurrency(currentTier.dailyRent + annexes * WAREHOUSE_ANNEX_DAILY_RENT)}/dia
             </span>
             <h2 className="text-2xl font-semibold mt-0.5">{currentTier.name}</h2>
           </div>
@@ -473,7 +506,7 @@ export function WarehousePanel({
               )}
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 mt-5 pt-5 border-t border-slate-100">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-5 pt-5 border-t border-slate-100">
               {WAREHOUSE_TIERS.map((tier) => {
                 const isCurrent = tier.level === state.warehouseLevel;
                 const isDone = tier.level < state.warehouseLevel;
@@ -492,7 +525,7 @@ export function WarehousePanel({
                       Nv.{tier.level} · {tier.name}
                     </div>
                     <div className="font-mono tabular-nums mt-1 text-slate-600">
-                      {formatNumber(tier.capacity)} slots
+                      {formatNumber(Math.round(tier.capacity * capacityMult))} slots
                     </div>
                     <div className="mt-0.5 text-[11px] text-slate-500">
                       {isCurrent
@@ -505,6 +538,59 @@ export function WarehousePanel({
                 );
               })}
             </div>
+          </div>
+
+          {/* Infinite Modular Warehouse Annexes */}
+          <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <Boxes className="w-4 h-4 text-blue-700 shrink-0" />
+                <h3 className="text-base font-semibold text-slate-900">
+                  Anexos & Silos Modulares (Expansão Sem Limite)
+                </h3>
+              </div>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Constrói quantos anexos logísticos precisares sem teto máximo. Cada anexo acrescenta{' '}
+                <strong className="font-mono tabular-nums text-slate-900">
+                  +{formatNumber(effectiveAnnexSlots)} slots
+                </strong>{' '}
+                e{' '}
+                <strong className="font-mono tabular-nums text-slate-900">
+                  +{formatNumber(WAREHOUSE_ANNEX_DISPATCH)} enc./dia
+                </strong>{' '}
+                (renda +{formatCurrency(WAREHOUSE_ANNEX_DAILY_RENT)}/dia).
+              </p>
+              <p className="text-xs font-mono tabular-nums text-slate-500">
+                Anexos ativos: <strong className="text-slate-900">{annexes}</strong>
+                {annexes > 0
+                  ? ` (+${formatNumber(annexes * effectiveAnnexSlots)} slots · +${formatNumber(
+                      annexes * WAREHOUSE_ANNEX_DISPATCH
+                    )} enc./dia)`
+                  : ' · Desbloqueado a partir do Armazém Nível 5'}
+              </p>
+            </div>
+
+            {state.warehouseLevel < WAREHOUSE_ANNEX_MIN_LEVEL ? (
+              <span className="inline-flex items-center gap-1.5 text-xs text-slate-500 whitespace-nowrap shrink-0">
+                <Lock className="w-3.5 h-3.5" />
+                Requer Armazém Nv.{WAREHOUSE_ANNEX_MIN_LEVEL}
+              </span>
+            ) : (
+              <button
+                type="button"
+                disabled={!canBuildAnnex}
+                onClick={onBuildWarehouseAnnex}
+                className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  canBuildAnnex
+                    ? 'bg-slate-900 text-white hover:bg-slate-800'
+                    : 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                }`}
+              >
+                <Plus className="w-4 h-4" />
+                Construir Anexo (+{formatNumber(effectiveAnnexSlots)} slots) ·{' '}
+                {formatCurrency(nextAnnexCost)}
+              </button>
+            )}
           </div>
 
           {/* Logistics Equipment Upgrades */}
@@ -655,21 +741,21 @@ export function WarehousePanel({
                             <td className="py-3.5 px-4 text-right">
                               <button
                                 type="button"
-                                onClick={() =>
-                                  onUpdateAutoRestock(
-                                    prod.id,
-                                    item.autoRestockThreshold > 0 ? 0 : 8,
-                                    15
-                                  )
-                                }
-                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
+                                title="Clica para alternar entre níveis de reposição automática WMS"
+                                onClick={() => {
+                                  const next = getNextWmsPreset(item.autoRestockThreshold);
+                                  onUpdateAutoRestock(prod.id, next.threshold, next.qty);
+                                }}
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium font-mono tabular-nums rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
                                   item.autoRestockThreshold > 0
                                     ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
                                     : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
                                 }`}
                               >
                                 <RefreshCw className="w-3 h-3" />
-                                {item.autoRestockThreshold > 0 ? 'Se ≤8 (+15)' : 'Desativado'}
+                                {item.autoRestockThreshold > 0
+                                  ? `≤${item.autoRestockThreshold} (+${item.autoRestockQty})`
+                                  : 'Desativado'}
                               </button>
                             </td>
                           )}

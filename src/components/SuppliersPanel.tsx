@@ -52,7 +52,9 @@ interface SuppliersPanelProps {
 }
 
 const STANDARD_QTY_OPTIONS = [5, 10, 25, 50];
+const BULK_STANDARD_QTY_OPTIONS = [10, 50, 150, 400];
 const VEHICLE_QTY_OPTIONS = [1, 2, 5, 10];
+const BULK_VEHICLE_QTY_OPTIONS = [2, 10, 25, 60];
 
 function isLargeTicketProduct(prod: ProductDef): boolean {
   return prod.slotSize >= 8 || prod.supplierPrice >= 450;
@@ -156,8 +158,10 @@ export function SuppliersPanel({
     return matchCat && matchSearch;
   });
 
+  const isBulkMode = state.warehouseLevel >= 4;
   const getQty = (prod: ProductDef) =>
-    selectedQty[prod.id] ?? (isLargeTicketProduct(prod) ? 1 : 10);
+    selectedQty[prod.id] ??
+    (isLargeTicketProduct(prod) ? (isBulkMode ? 2 : 1) : isBulkMode ? 50 : 10);
 
   // Private label cost calc
   const spec = TIER_SPECS[plTier];
@@ -773,9 +777,14 @@ export function SuppliersPanel({
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
             {filteredProducts.map((prod) => {
               const locked = state.companyLevel < prod.unlockLevel;
+              const useBulkOptions = state.warehouseLevel >= 4;
               const qtyOptions = isLargeTicketProduct(prod)
-                ? VEHICLE_QTY_OPTIONS
-                : STANDARD_QTY_OPTIONS;
+                ? useBulkOptions
+                  ? BULK_VEHICLE_QTY_OPTIONS
+                  : VEHICLE_QTY_OPTIONS
+                : useBulkOptions
+                  ? BULK_STANDARD_QTY_OPTIONS
+                  : STANDARD_QTY_OPTIONS;
               const qty = getQty(prod);
               const baseUnit = getSupplierUnitPrice(state, prod, qty);
               const finalUnit = Math.round(baseUnit * activeDelivery.surchargeMultiplier * 100) / 100;
