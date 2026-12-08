@@ -1,0 +1,6 @@
+{
+  "name": "Mercato — Simulador de E-Commerce",
+  "description": "Simulador completo de gestão de e-commerce: compra a fornecedores, gestão e upgrade de armazém, loja online personalizável, publicidade em TV, rádio e redes sociais, equipa e finanças.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
