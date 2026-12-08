@@ -159,7 +159,7 @@ function getSeasonAndSpecialPeriod(
 }
 
 export function getCalendarDate(simDay: number): SimCalendarDate {
-  const safeDay = Math.max(1, Math.floor(simDay));
+  const safeDay = Number.isFinite(simDay) ? Math.max(1, Math.floor(simDay)) : 1;
   const dateObj = new Date(CALENDAR_START_UTC + (safeDay - 1) * MS_PER_DAY);
   const year = dateObj.getUTCFullYear();
   const monthIndex = dateObj.getUTCMonth();

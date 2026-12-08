@@ -110,63 +110,107 @@ import {
 
 function hydrateGameState(parsed: Partial<GameState>): GameState {
   const base = createInitialGameState();
-  if (!parsed || typeof parsed.day !== 'number' || typeof parsed.cash !== 'number') {
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    typeof parsed.day !== 'number' ||
+    !Number.isFinite(parsed.day) ||
+    typeof parsed.cash !== 'number' ||
+    !Number.isFinite(parsed.cash)
+  ) {
     return base;
   }
+
+  const safeDay = Math.max(1, Math.floor(parsed.day));
+  const safeArr = <T,>(val: unknown, fallback: T[]): T[] => (Array.isArray(val) ? (val as T[]) : fallback);
+  const safeNum = (val: unknown, fallback: number): number =>
+    typeof val === 'number' && Number.isFinite(val) ? val : fallback;
+
   return {
     ...base,
     ...parsed,
+    day: safeDay,
+    cash: parsed.cash,
+    xp: safeNum(parsed.xp, base.xp),
+    companyLevel: Math.max(1, Math.floor(safeNum(parsed.companyLevel, base.companyLevel))),
+    brandAwareness: safeNum(parsed.brandAwareness, base.brandAwareness),
+    customerRating: safeNum(parsed.customerRating, base.customerRating),
+    warehouseLevel: Math.max(1, Math.floor(safeNum(parsed.warehouseLevel, base.warehouseLevel))),
+    storeLevel: Math.max(1, Math.floor(safeNum(parsed.storeLevel, base.storeLevel))),
+    founderEquityPercent: safeNum(parsed.founderEquityPercent, base.founderEquityPercent),
     storeConfig: { ...base.storeConfig, ...(parsed.storeConfig ?? {}) },
     inventory: { ...base.inventory, ...(parsed.inventory ?? {}) },
     marketPriceFactors: { ...base.marketPriceFactors, ...(parsed.marketPriceFactors ?? {}) },
     staffLevels: { ...base.staffLevels, ...(parsed.staffLevels ?? {}) },
     stats: { ...base.stats, ...(parsed.stats ?? {}) },
-    customProducts: parsed.customProducts ?? base.customProducts,
-    supplierLogisticsLevel:
-      typeof parsed.supplierLogisticsLevel === 'number'
-        ? parsed.supplierLogisticsLevel
-        : base.supplierLogisticsLevel,
-    unlockedCarriers: parsed.unlockedCarriers ?? base.unlockedCarriers,
-    unlockedMarkets: parsed.unlockedMarkets ?? base.unlockedMarkets,
-    coupons: parsed.coupons ?? base.coupons,
-    competitors: parsed.competitors ?? base.competitors,
-    dilemmaHistory: parsed.dilemmaHistory ?? base.dilemmaHistory,
-    completedInvestorRounds: parsed.completedInvestorRounds ?? base.completedInvestorRounds,
-    taxHistory: parsed.taxHistory ?? base.taxHistory,
-    accruedPayroll:
-      typeof parsed.accruedPayroll === 'number' ? parsed.accruedPayroll : base.accruedPayroll,
-    payrollHistory: parsed.payrollHistory ?? base.payrollHistory,
-    cashLedger: parsed.cashLedger ?? base.cashLedger,
+    customProducts: safeArr(parsed.customProducts, base.customProducts),
+    purchasedWarehouseUpgrades: safeArr(
+      parsed.purchasedWarehouseUpgrades,
+      base.purchasedWarehouseUpgrades
+    ),
+    shipments: safeArr(parsed.shipments, base.shipments),
+    activeCampaigns: safeArr(parsed.activeCampaigns, base.activeCampaigns),
+    loans: safeArr(parsed.loans, base.loans),
+    financialHistory: safeArr(parsed.financialHistory, base.financialHistory),
+    recentOrders: safeArr(parsed.recentOrders, base.recentOrders),
+    reviews: safeArr(parsed.reviews, base.reviews),
+    unlockedAchievements: safeArr(parsed.unlockedAchievements, base.unlockedAchievements),
+    supplierLogisticsLevel: Math.max(
+      1,
+      Math.floor(safeNum(parsed.supplierLogisticsLevel, base.supplierLogisticsLevel))
+    ),
+    unlockedCarriers: safeArr(parsed.unlockedCarriers, base.unlockedCarriers),
+    unlockedMarkets: safeArr(parsed.unlockedMarkets, base.unlockedMarkets),
+    coupons: safeArr(parsed.coupons, base.coupons),
+    competitors: safeArr(parsed.competitors, base.competitors),
+    dilemmaHistory: safeArr(parsed.dilemmaHistory, base.dilemmaHistory),
+    completedInvestorRounds: safeArr(
+      parsed.completedInvestorRounds,
+      base.completedInvestorRounds
+    ),
+    taxHistory: safeArr(parsed.taxHistory, base.taxHistory),
+    accruedPayroll: safeNum(parsed.accruedPayroll, base.accruedPayroll),
+    payrollHistory: safeArr(parsed.payrollHistory, base.payrollHistory),
+    cashLedger: safeArr(parsed.cashLedger, base.cashLedger),
     workSchedule: parsed.workSchedule
       ? { ...DEFAULT_WORK_SCHEDULE, ...parsed.workSchedule }
       : base.workSchedule,
-    currentMinuteOfDay:
-      typeof parsed.currentMinuteOfDay === 'number'
-        ? parsed.currentMinuteOfDay
-        : (parsed.workSchedule?.openHour ?? DEFAULT_WORK_SCHEDULE.openHour) * 60,
+    currentMinuteOfDay: safeNum(
+      parsed.currentMinuteOfDay,
+      (parsed.workSchedule?.openHour ?? DEFAULT_WORK_SCHEDULE.openHour) * 60
+    ),
     todayProgress:
-      parsed.todayProgress && parsed.todayProgress.day === parsed.day
+      parsed.todayProgress && parsed.todayProgress.day === safeDay
         ? parsed.todayProgress
-        : createEmptyTodayProgress(parsed.day),
+        : createEmptyTodayProgress(safeDay),
     empire: (() => {
       const baseEmp = createInitialEmpireState();
       const pe = parsed.empire;
-      if (!pe) return baseEmp;
+      if (!pe || typeof pe !== 'object') return baseEmp;
+      const rawStocks =
+        pe.ipo && Array.isArray(pe.ipo.marketStocks) && pe.ipo.marketStocks.length > 0
+          ? pe.ipo.marketStocks.map((st, idx) => {
+              const fb = baseEmp.ipo.marketStocks[idx] ?? baseEmp.ipo.marketStocks[0];
+              return {
+                ...fb,
+                ...st,
+                history:
+                  Array.isArray(st?.history) && st.history.length > 0 ? st.history : fb.history,
+              };
+            })
+          : baseEmp.ipo.marketStocks;
       return {
         ...baseEmp,
         ...pe,
-        physicalStores: pe.physicalStores ?? baseEmp.physicalStores,
-        b2bContracts: pe.b2bContracts ?? baseEmp.b2bContracts,
-        completedResearch: pe.completedResearch ?? baseEmp.completedResearch,
-        hiredExecutives: pe.hiredExecutives ?? baseEmp.hiredExecutives,
+        physicalStores: safeArr(pe.physicalStores, baseEmp.physicalStores),
+        b2bContracts: safeArr(pe.b2bContracts, baseEmp.b2bContracts),
+        completedResearch: safeArr(pe.completedResearch, baseEmp.completedResearch),
+        hiredExecutives: safeArr(pe.hiredExecutives, baseEmp.hiredExecutives),
         ipo: {
           ...baseEmp.ipo,
           ...(pe.ipo ?? {}),
-          priceHistory: pe.ipo?.priceHistory ?? baseEmp.ipo.priceHistory,
-          marketStocks:
-            pe.ipo?.marketStocks && pe.ipo.marketStocks.length > 0
-              ? pe.ipo.marketStocks
-              : baseEmp.ipo.marketStocks,
+          priceHistory: safeArr(pe.ipo?.priceHistory, baseEmp.ipo.priceHistory),
+          marketStocks: rawStocks,
         },
         vipClub: { ...baseEmp.vipClub, ...(pe.vipClub ?? {}) },
         annualGoal: { ...baseEmp.annualGoal, ...(pe.annualGoal ?? {}) },
