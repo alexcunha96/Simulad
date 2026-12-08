@@ -17,6 +17,7 @@ export type NavSection =
   | 'publicidade'
   | 'mercado'
   | 'gestao'
+  | 'imperio'
   | 'conquistas';
 
 export interface ProductDef {
@@ -292,7 +293,7 @@ export interface TaxRecord {
 }
 
 export interface PayrollBreakdownItem {
-  roleId: StaffRoleDef['id'];
+  roleId: StaffRoleDef['id'] | ExecutiveRoleId;
   roleName: string;
   level: number;
   amount: number;
@@ -470,6 +471,187 @@ export interface WorkSchedule {
   closeHour: number; // 14..23 (ex: 18 = 18:00)
 }
 
+export type EconomicCycleId =
+  | 'estavel'
+  | 'expansao'
+  | 'boom_tech'
+  | 'inflacao'
+  | 'recessao';
+
+export interface EconomicCycleState {
+  id: EconomicCycleId;
+  name: string;
+  description: string;
+  demandMultiplier: number;
+  supplierCostMultiplier: number;
+  stockMarketBias: number;
+  startedDay: number;
+  nextReviewDay: number;
+}
+
+export interface PhysicalStoreDef {
+  id: string;
+  city: string;
+  country: string;
+  district: string;
+  description: string;
+  openCost: number;
+  dailyRent: number;
+  baseDailyRevenue: number;
+  brandBonus: number;
+  minCompanyLevel: number;
+}
+
+export interface OwnedPhysicalStore {
+  storeId: string;
+  level: number; // 1 = Pop-up, 2 = Concept, 3 = Flagship
+  openedDay: number;
+  totalRevenue: number;
+}
+
+export interface B2BContract {
+  id: string;
+  clientName: string;
+  sector: string;
+  productId: string;
+  productName: string;
+  quantity: number;
+  rewardCash: number;
+  rewardXp: number;
+  penaltyCash: number;
+  createdDay: number;
+  deadlineDay: number;
+  status: 'disponivel' | 'ativo' | 'concluido' | 'falhado';
+}
+
+export interface MarketStockState {
+  ticker: string;
+  name: string;
+  sector: string;
+  price: number;
+  prevPrice: number;
+  volatility: number;
+  sharesOwned: number;
+  avgBuyPrice: number;
+  history: number[];
+}
+
+export interface IpoState {
+  isPublic: boolean;
+  ticker: string;
+  ipoDay: number | null;
+  totalShares: number;
+  publicFloatPercent: number;
+  sharePrice: number;
+  priceHistory: { day: number; price: number }[];
+  totalRaisedInIpo: number;
+  marketStocks: MarketStockState[];
+}
+
+export interface VipClubState {
+  active: boolean;
+  monthlyFee: number; // 4.99, 7.99, 11.99
+  members: number;
+  totalRevenue: number;
+  lastBillingMonthKey: string | null;
+}
+
+export interface MobileAppTierDef {
+  level: number;
+  name: string;
+  description: string;
+  cost: number;
+  dailyUpkeep: number;
+  organicVisitsBonus: number;
+  conversionBonus: number;
+  minCompanyLevel: number;
+}
+
+export interface FactoryTierDef {
+  level: number;
+  name: string;
+  description: string;
+  cost: number;
+  dailyUpkeep: number;
+  costDiscount: number; // desconto adicional nos fornecedores/fabrico
+  dailyAutoUnits: number; // unidades produzidas automaticamente por dia
+  minCompanyLevel: number;
+}
+
+export interface ResearchProjectDef {
+  id: string;
+  name: string;
+  description: string;
+  cost: number;
+  durationDays: number;
+  effectLabel: string;
+  minFactoryLevel: number;
+  unlocksProduct?: ProductDef;
+  demandBonus?: number;
+  costDiscountBonus?: number;
+  returnReductionBonus?: number;
+  dispatchBonusPercent?: number;
+}
+
+export interface ActiveResearch {
+  projectId: string;
+  startDay: number;
+  endDay: number;
+}
+
+export interface HeadquartersTierDef {
+  level: number;
+  name: string;
+  description: string;
+  cost: number;
+  dailyUpkeep: number;
+  maxExecutives: number;
+  valuationBonus: number;
+  minCompanyLevel: number;
+}
+
+export type ExecutiveRoleId = 'cfo' | 'cmo' | 'coo' | 'cto';
+
+export interface ExecutiveDef {
+  id: ExecutiveRoleId;
+  title: string;
+  name: string;
+  description: string;
+  hireCost: number;
+  monthlySalary: number;
+  effectLabel: string;
+  minHqLevel: number;
+}
+
+export interface AnnualGoalState {
+  year: number;
+  targetRevenue: number;
+  targetOrders: number;
+  yearRevenue: number;
+  yearOrders: number;
+  rewardCash: number;
+  rewardXp: number;
+  claimed: boolean;
+}
+
+export interface EmpireState {
+  physicalStores: OwnedPhysicalStore[];
+  b2bContracts: B2BContract[];
+  completedB2BCount: number;
+  ipo: IpoState;
+  vipClub: VipClubState;
+  mobileAppLevel: number; // 0..3
+  factoryLevel: number; // 0..3
+  factoryProductId: string | null;
+  completedResearch: string[];
+  activeResearch: ActiveResearch | null;
+  hqLevel: number; // 0..3
+  hiredExecutives: ExecutiveRoleId[];
+  annualGoal: AnnualGoalState;
+  completedAnnualGoalsCount: number;
+  economicCycle: EconomicCycleState;
+}
+
 export interface GameState {
   day: number;
   workSchedule: WorkSchedule;
@@ -515,6 +697,7 @@ export interface GameState {
   recentOrders: CustomerOrder[];
   reviews: CustomerReview[];
   unlockedAchievements: string[];
+  empire: EmpireState;
   stats: {
     totalRevenue: number;
     totalProfit: number;

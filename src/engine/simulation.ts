@@ -16,13 +16,27 @@ import {
   WAREHOUSE_UPGRADES,
 } from '../data/gameData';
 import {
+  B2B_CLIENTS,
+  ECONOMIC_CYCLES,
+  EXECUTIVES,
+  FACTORY_TIERS,
+  HEADQUARTERS_TIERS,
+  INITIAL_MARKET_STOCKS,
+  MOBILE_APP_TIERS,
+  PHYSICAL_STORES,
+  RESEARCH_PROJECTS,
+} from '../data/empireData';
+import {
   AchievementDef,
   ActiveCampaign,
+  B2BContract,
   CarrierContractDef,
   CashTransaction,
   CustomerOrder,
   CustomerReview,
   DailyFinancialRecord,
+  EconomicCycleId,
+  EmpireState,
   GameState,
   IncomingShipment,
   InventoryItem,
@@ -400,6 +414,208 @@ export function getIncomingWarehouseSlots(state: GameState): number {
   return total;
 }
 
+export function createInitialEmpireState(): EmpireState {
+  const starterProduct = PRODUCTS[0];
+  const initialContracts: B2BContract[] = [
+    {
+      id: 'b2b_init_1',
+      clientName: B2B_CLIENTS[1].name,
+      sector: B2B_CLIENTS[1].sector,
+      productId: starterProduct.id,
+      productName: starterProduct.name,
+      quantity: 18,
+      rewardCash: Math.round(starterProduct.suggestedPrice * 18 * 1.18),
+      rewardXp: 240,
+      penaltyCash: Math.round(starterProduct.suggestedPrice * 18 * 0.14),
+      createdDay: 1,
+      deadlineDay: 12,
+      status: 'disponivel',
+    },
+    {
+      id: 'b2b_init_2',
+      clientName: B2B_CLIENTS[2].name,
+      sector: B2B_CLIENTS[2].sector,
+      productId: PRODUCTS[1].id,
+      productName: PRODUCTS[1].name,
+      quantity: 30,
+      rewardCash: Math.round(PRODUCTS[1].suggestedPrice * 30 * 1.2),
+      rewardXp: 190,
+      penaltyCash: Math.round(PRODUCTS[1].suggestedPrice * 30 * 0.14),
+      createdDay: 1,
+      deadlineDay: 15,
+      status: 'disponivel',
+    },
+  ];
+
+  return {
+    physicalStores: [],
+    b2bContracts: initialContracts,
+    completedB2BCount: 0,
+    ipo: {
+      isPublic: false,
+      ticker: 'MRCT',
+      ipoDay: null,
+      totalShares: 10000,
+      publicFloatPercent: 0,
+      sharePrice: 0,
+      priceHistory: [],
+      totalRaisedInIpo: 0,
+      marketStocks: INITIAL_MARKET_STOCKS.map((s) => ({ ...s, history: [...s.history] })),
+    },
+    vipClub: {
+      active: false,
+      monthlyFee: 7.99,
+      members: 0,
+      totalRevenue: 0,
+      lastBillingMonthKey: null,
+    },
+    mobileAppLevel: 0,
+    factoryLevel: 0,
+    factoryProductId: null,
+    completedResearch: [],
+    activeResearch: null,
+    hqLevel: 0,
+    hiredExecutives: [],
+    annualGoal: {
+      year: 2026,
+      targetRevenue: 45000,
+      targetOrders: 350,
+      yearRevenue: 0,
+      yearOrders: 0,
+      rewardCash: 15000,
+      rewardXp: 800,
+      claimed: false,
+    },
+    completedAnnualGoalsCount: 0,
+    economicCycle: {
+      id: 'estavel',
+      ...ECONOMIC_CYCLES.estavel,
+      startedDay: 1,
+      nextReviewDay: 45,
+    },
+  };
+}
+
+export function getEmpire(state: GameState): EmpireState {
+  if (!state.empire) return createInitialEmpireState();
+  return state.empire;
+}
+
+export function getEmpireBonuses(state: GameState): {
+  hasCfo: boolean;
+  hasCmo: boolean;
+  hasCoo: boolean;
+  hasCto: boolean;
+  effectiveTaxRate: number;
+  campaignEfficiencyBonus: number;
+  dispatchBonusMult: number;
+  returnReduction: number;
+  conversionMult: number;
+  organicVisitsBonus: number;
+  demandMult: number;
+  supplierCostDiscount: number;
+  supplierCycleMult: number;
+  researchSpeedMult: number;
+  dailyEmpireUpkeep: number;
+} {
+  const emp = getEmpire(state);
+  const execs = emp.hiredExecutives ?? [];
+  const hasCfo = execs.includes('cfo');
+  const hasCmo = execs.includes('cmo');
+  const hasCoo = execs.includes('coo');
+  const hasCto = execs.includes('cto');
+  const completed = emp.completedResearch ?? [];
+
+  const appTier = MOBILE_APP_TIERS.find((t) => t.level === (emp.mobileAppLevel ?? 0));
+  const factoryTier = FACTORY_TIERS.find((t) => t.level === (emp.factoryLevel ?? 0));
+  const hqTier = HEADQUARTERS_TIERS.find((t) => t.level === (emp.hqLevel ?? 0));
+
+  let rdDemandBonus = 0;
+  let rdCostDiscount = 0;
+  let rdReturnReduction = 0;
+  let rdDispatchBonus = 0;
+
+  for (const proj of RESEARCH_PROJECTS) {
+    if (completed.includes(proj.id)) {
+      rdDemandBonus += proj.demandBonus ?? 0;
+      rdCostDiscount += proj.costDiscountBonus ?? 0;
+      rdReturnReduction += proj.returnReductionBonus ?? 0;
+      rdDispatchBonus += proj.dispatchBonusPercent ?? 0;
+    }
+  }
+
+  const storesRent = (emp.physicalStores ?? []).reduce((sum, owned) => {
+    const def = PHYSICAL_STORES.find((d) => d.id === owned.storeId);
+    return sum + (def ? Math.round(def.dailyRent * (1 + (owned.level - 1) * 0.4)) : 0);
+  }, 0);
+
+  const storesOrganic = (emp.physicalStores ?? []).reduce((sum, owned) => sum + owned.level * 55, 0);
+  const cycle = emp.economicCycle ?? {
+    id: 'estavel' as const,
+    ...ECONOMIC_CYCLES.estavel,
+    startedDay: 1,
+    nextReviewDay: 45,
+  };
+
+  return {
+    hasCfo,
+    hasCmo,
+    hasCoo,
+    hasCto,
+    effectiveTaxRate: hasCfo ? 0.14 : CORPORATE_TAX_RATE,
+    campaignEfficiencyBonus: hasCmo ? 0.35 : 0,
+    dispatchBonusMult: (hasCoo ? 1.5 : 1) * (1 + rdDispatchBonus),
+    returnReduction:
+      (hasCoo ? 0.01 : 0) +
+      rdReturnReduction +
+      Math.min(0.012, (emp.physicalStores?.length ?? 0) * 0.003),
+    conversionMult:
+      (1 + (appTier?.conversionBonus ?? 0)) *
+      (hasCto ? 1.15 : 1) *
+      (emp.vipClub?.active ? 1.12 : 1),
+    organicVisitsBonus: (appTier?.organicVisitsBonus ?? 0) + storesOrganic,
+    demandMult: cycle.demandMultiplier * (1 + rdDemandBonus),
+    supplierCostDiscount: Math.min(0.35, (factoryTier?.costDiscount ?? 0) + rdCostDiscount),
+    supplierCycleMult: cycle.supplierCostMultiplier,
+    researchSpeedMult: hasCto ? 0.75 : 1,
+    dailyEmpireUpkeep:
+      storesRent +
+      (appTier?.dailyUpkeep ?? 0) +
+      (factoryTier?.dailyUpkeep ?? 0) +
+      (hqTier?.dailyUpkeep ?? 0),
+  };
+}
+
+export function generateB2BContract(state: GameState, day: number): B2BContract {
+  const allProds = getAllProducts(state).filter((p) => p.unlockLevel <= state.companyLevel);
+  const pool = allProds.length > 0 ? allProds : [PRODUCTS[0]];
+  const prod = pool[Math.floor(Math.random() * pool.length)];
+  const client = B2B_CLIENTS[Math.floor(Math.random() * B2B_CLIENTS.length)];
+  const isLarge = prod.slotSize >= 8 || prod.supplierPrice >= 450;
+  const qty = isLarge
+    ? 2 + Math.floor(Math.random() * Math.min(6, 2 + state.companyLevel))
+    : 12 + Math.floor(Math.random() * (14 + state.companyLevel * 4));
+  const premium = 1.16 + Math.random() * 0.1;
+  const rewardCash = Math.round(prod.suggestedPrice * qty * premium);
+  const penaltyCash = Math.round(rewardCash * 0.12);
+  const duration = 9 + Math.floor(Math.random() * 8);
+
+  return {
+    id: `b2b_${day}_${Math.floor(Math.random() * 99999)}`,
+    clientName: client.name,
+    sector: client.sector,
+    productId: prod.id,
+    productName: prod.name,
+    quantity: qty,
+    rewardCash,
+    rewardXp: Math.max(150, Math.round(rewardCash / 22)),
+    penaltyCash,
+    createdDay: day,
+    deadlineDay: day + duration,
+    status: 'disponivel',
+  };
+}
+
 export function getDailyDispatchCapacity(state: GameState): number {
   const base = getWarehouseTier(state.warehouseLevel).baseDispatchLimit;
   const staffBonus = state.staffLevels.armazem * 35;
@@ -408,7 +624,15 @@ export function getDailyDispatchCapacity(state: GameState): number {
     return acc + (def ? def.dispatchBonus : 0);
   }, 0);
   const scheduleImpact = getWorkScheduleImpact(getWorkSchedule(state));
-  return Math.max(5, Math.round((base + staffBonus + upgradeBonus) * scheduleImpact.dispatchMultiplier));
+  const empBonus = getEmpireBonuses(state);
+  return Math.max(
+    5,
+    Math.round(
+      (base + staffBonus + upgradeBonus) *
+        scheduleImpact.dispatchMultiplier *
+        empBonus.dispatchBonusMult
+    )
+  );
 }
 
 export function hasAutoRestock(state: GameState): boolean {
@@ -479,18 +703,47 @@ export function calculateCompanyValuation(state: GameState): number {
   const acquiredEquity = (state.competitors ?? [])
     .filter((c) => c.acquired)
     .reduce((s, c) => s + c.acquisitionPrice * 0.85, 0);
+
+  const emp = getEmpire(state);
+  const empBonus = getEmpireBonuses(state);
+  const storesEquity = (emp.physicalStores ?? []).reduce((sum, st) => {
+    const def = PHYSICAL_STORES.find((d) => d.id === st.storeId);
+    return sum + (def ? def.openCost * (0.85 + (st.level - 1) * 0.5) : 0);
+  }, 0);
+  const hqTier = HEADQUARTERS_TIERS.find((t) => t.level === (emp.hqLevel ?? 0));
+  const factoryTier = FACTORY_TIERS.find((t) => t.level === (emp.factoryLevel ?? 0));
+  const appTier = MOBILE_APP_TIERS.find((t) => t.level === (emp.mobileAppLevel ?? 0));
+  const rdEquity = (emp.completedResearch ?? []).length * 14000;
+  const vipEquity = emp.vipClub?.active
+    ? emp.vipClub.members * emp.vipClub.monthlyFee * 16
+    : 0;
+  const portfolioEquity = (emp.ipo?.marketStocks ?? []).reduce(
+    (s, st) => s + st.sharesOwned * st.price,
+    0
+  );
+  const empireEquity =
+    storesEquity +
+    (hqTier?.valuationBonus ?? 0) +
+    (factoryTier ? factoryTier.cost * 0.85 : 0) +
+    (appTier ? appTier.cost * 0.85 : 0) +
+    rdEquity +
+    vipEquity +
+    portfolioEquity;
+
   const debt = state.loans.reduce((s, l) => s + l.remainingBalance, 0);
 
-  const total =
+  const rawTotal =
     Math.max(0, state.cash) +
     stockAssetValue +
     infraValue +
     brandEquity +
     acquiredEquity +
+    empireEquity +
     annualizedRevComponent +
     profitMultiple -
     debt;
 
+  const total = empBonus.hasCfo ? rawTotal * 1.1 : rawTotal;
   return Math.max(2500, Math.round(total));
 }
 
@@ -529,16 +782,20 @@ export function getSupplierUnitPrice(
     ? 1
     : (state.marketPriceFactors[product.id] ?? 1);
   const eventFactor = state.activeEvent ? state.activeEvent.supplierCostMultiplier : 1;
+  const empBonus = getEmpireBonuses(state);
   const buyerDiscount = 1 - state.staffLevels.compras * 0.04;
   const logisticsDiscount =
     1 - getSupplierLogisticsTier(state.supplierLogisticsLevel ?? 1).costDiscount;
+  const factoryRdDiscount = 1 - empBonus.supplierCostDiscount;
   const volumeDiscount = 1 - getVolumeDiscountRate(quantity);
   const raw =
     product.supplierPrice *
     marketFactor *
     eventFactor *
+    empBonus.supplierCycleMult *
     buyerDiscount *
     logisticsDiscount *
+    factoryRdDiscount *
     volumeDiscount;
   return Math.max(1, Math.round(raw * 100) / 100);
 }
@@ -594,6 +851,21 @@ export function getMonthlyPayroll(state: GameState): {
     }
   }
 
+  const emp = getEmpire(state);
+  for (const execId of emp.hiredExecutives ?? []) {
+    const def = EXECUTIVES.find((e) => e.id === execId);
+    if (def) {
+      totalMonthly += def.monthlySalary;
+      staffCount += 1;
+      breakdown.push({
+        roleId: def.id,
+        roleName: def.title,
+        level: 1,
+        amount: def.monthlySalary,
+      });
+    }
+  }
+
   return {
     totalMonthly: Math.round(totalMonthly * 100) / 100,
     staffCount,
@@ -607,6 +879,7 @@ export function getDailyFixedCosts(state: GameState): {
   storeHosting: number;
   carrierFixed: number;
   marketsCompliance: number;
+  empireUpkeep: number;
   salaries: number; // 0 diariamente (salários pagos na Folha de Pagamentos dia 28)
   monthlyPayroll: number;
   dailyPayrollAccrual: number;
@@ -626,6 +899,7 @@ export function getDailyFixedCosts(state: GameState): {
     (sum, m) => (unlockedMarkets.includes(m.id) ? sum + m.dailyComplianceCost : sum),
     0
   );
+  const empireUpkeep = getEmpireBonuses(state).dailyEmpireUpkeep;
   const calendar = getCalendarDate(state.day);
   const monthlyPayroll = getMonthlyPayroll(state).totalMonthly;
   const dailyPayrollAccrual =
@@ -639,6 +913,7 @@ export function getDailyFixedCosts(state: GameState): {
     storeHosting,
     carrierFixed,
     marketsCompliance,
+    empireUpkeep,
     salaries: 0,
     monthlyPayroll,
     dailyPayrollAccrual,
@@ -651,6 +926,7 @@ export function getDailyFixedCosts(state: GameState): {
           storeHosting +
           carrierFixed +
           marketsCompliance +
+          empireUpkeep +
           overtimeCost +
           loanPayments) *
           100
@@ -835,6 +1111,7 @@ export function createInitialGameState(): GameState {
       },
     ],
     unlockedAchievements: [],
+    empire: createInitialEmpireState(),
     stats: {
       totalRevenue: 0,
       totalProfit: 0,
@@ -940,7 +1217,9 @@ export function simulateIntradayTick(
   const storeTier = getStoreTier(prev.storeLevel);
   const activeCarrier = getActiveCarrier(prev);
   const calendar = getCalendarDate(prev.day);
-  const marketingEfficiency = 1 + prev.staffLevels.marketing * 0.16;
+  const empBonus = getEmpireBonuses(prev);
+  const marketingEfficiency =
+    1 + prev.staffLevels.marketing * 0.16 + empBonus.campaignEfficiencyBonus;
   const marketsTrafficMult = getMarketsTrafficMultiplier(prev);
   const ranking = getPlayerMarketRanking(prev);
   const competitors = prev.competitors ?? INITIAL_COMPETITORS;
@@ -956,9 +1235,11 @@ export function simulateIntradayTick(
   const organicDaily =
     (storeTier.organicDailyVisits +
       acquiredOrganicBonus +
+      empBonus.organicVisitsBonus +
       prev.brandAwareness * 4.5 * storeTier.seoBonus) *
     marketsTrafficMult *
     calendar.seasonDemandMultiplier *
+    empBonus.demandMult *
     (prev.activeEvent ? prev.activeEvent.trafficMultiplier : 1);
 
   const emailDaily = prev.pendingEmailBoostVisits ?? 0;
@@ -1022,6 +1303,7 @@ export function simulateIntradayTick(
     listedProducts.length > 0 && cappedDailyVisits > 0
       ? cappedDailyVisits *
         storeTier.conversionRate *
+        empBonus.conversionMult *
         activeCarrier.conversionMultiplier *
         couponEffect.conversionBoost *
         rivalPromoPressure *
@@ -1453,17 +1735,64 @@ export function advanceSimulationDay(prev: GameState): DayTickResult {
   const delayedCount = Math.max(0, today.orders - dispatchCapacity);
   stats.delayedOrders += delayedCount;
 
+  const emp = getEmpire(working);
+  const empBonus = getEmpireBonuses(working);
+  const nextCal = getCalendarDate(nextDay);
+
   const baseReturnRate = Math.max(
-    0.01,
+    0.005,
     0.045 -
       working.staffLevels.suporte * 0.006 -
+      empBonus.returnReduction -
       working.purchasedWarehouseUpgrades.reduce((acc, id) => {
         const u = WAREHOUSE_UPGRADES.find((d) => d.id === id);
         return acc + (u ? u.returnReduction : 0);
       }, 0)
   );
   const returnRefunds = Math.round(today.revenue * baseReturnRate * 100) / 100;
-  const netSalesRevenue = Math.max(0, Math.round((today.revenue - returnRefunds) * 100) / 100);
+
+  // 1a. Physical Stores daily in-person sales
+  let physicalStoresRevenue = 0;
+  const nextPhysicalStores = (emp.physicalStores ?? []).map((owned) => {
+    const def = PHYSICAL_STORES.find((d) => d.id === owned.storeId);
+    if (!def) return owned;
+    const lvlMult = 1 + (owned.level - 1) * 0.58;
+    const brandMult = 0.78 + working.brandAwareness / 140;
+    const rev =
+      Math.round(
+        def.baseDailyRevenue *
+          lvlMult *
+          brandMult *
+          empBonus.demandMult *
+          closingCal.seasonDemandMultiplier *
+          (0.86 + Math.random() * 0.28) *
+          100
+      ) / 100;
+    physicalStoresRevenue = Math.round((physicalStoresRevenue + rev) * 100) / 100;
+    return { ...owned, totalRevenue: Math.round((owned.totalRevenue + rev) * 100) / 100 };
+  });
+
+  if (physicalStoresRevenue > 0) {
+    cash = Math.round((cash + physicalStoresRevenue) * 100) / 100;
+    stats.totalRevenue = Math.round((stats.totalRevenue + physicalStoresRevenue) * 100) / 100;
+    newTx.push(
+      createCashTx(
+        closingDay,
+        'vendas',
+        `Lojas Físicas (${nextPhysicalStores.length} ${
+          nextPhysicalStores.length === 1 ? 'loja' : 'lojas'
+        })`,
+        `Vendas presenciais de ${closingCal.shortDateLabel}`,
+        physicalStoresRevenue,
+        cash
+      )
+    );
+  }
+
+  const netSalesRevenue = Math.max(
+    0,
+    Math.round((today.revenue - returnRefunds + physicalStoresRevenue) * 100) / 100
+  );
 
   if (returnRefunds > 0) {
     cash = Math.round((cash - returnRefunds) * 100) / 100;
@@ -1491,7 +1820,8 @@ export function advanceSimulationDay(prev: GameState): DayTickResult {
   }
   customerRating = Math.round(customerRating * 100) / 100;
 
-  const marketingEfficiency = 1 + working.staffLevels.marketing * 0.16;
+  const marketingEfficiency =
+    1 + working.staffLevels.marketing * 0.16 + empBonus.campaignEfficiencyBonus;
   const activeTodayCamps = working.activeCampaigns.filter((c) => c.endDay >= closingDay);
   if (activeTodayCamps.length > 0) {
     for (const camp of activeTodayCamps) {
@@ -1530,6 +1860,7 @@ export function advanceSimulationDay(prev: GameState): DayTickResult {
         fixedCosts.storeHosting +
         fixedCosts.carrierFixed +
         fixedCosts.marketsCompliance +
+        fixedCosts.empireUpkeep +
         fixedCosts.overtimeCost +
         loanPaidToday +
         today.shippingVarCost) *
@@ -1546,6 +1877,8 @@ export function advanceSimulationDay(prev: GameState): DayTickResult {
     if (fixedCosts.carrierFixed > 0) parts.push(`Transp. ${formatCurrency(fixedCosts.carrierFixed)}`);
     if (fixedCosts.marketsCompliance > 0)
       parts.push(`Mercados ${formatCurrency(fixedCosts.marketsCompliance)}`);
+    if (fixedCosts.empireUpkeep > 0)
+      parts.push(`Império ${formatCurrency(fixedCosts.empireUpkeep)}`);
     if (fixedCosts.overtimeCost > 0)
       parts.push(`Horas Extra ${formatCurrency(fixedCosts.overtimeCost, 2)}`);
     if (loanPaidToday > 0) parts.push(`Crédito ${formatCurrency(loanPaidToday, 2)}`);
@@ -1631,7 +1964,8 @@ export function advanceSimulationDay(prev: GameState): DayTickResult {
     const monthNumber = (closingCal.year - 2026) * 12 + closingCal.monthIndex + 1;
     const monthLabel = `${closingCal.monthName} ${closingCal.year}`;
     const taxableProfit = Math.max(0, monthProfitAccumulator);
-    const taxPaid = Math.round(taxableProfit * CORPORATE_TAX_RATE * 100) / 100;
+    const taxRatePct = Math.round(empBonus.effectiveTaxRate * 100);
+    const taxPaid = Math.round(taxableProfit * empBonus.effectiveTaxRate * 100) / 100;
     const investorEquity = Math.max(0, 100 - (working.founderEquityPercent ?? 100));
     const afterTaxProfit = Math.max(0, taxableProfit - taxPaid);
     const investorDividends =
@@ -1645,7 +1979,7 @@ export function advanceSimulationDay(prev: GameState): DayTickResult {
           closingDay,
           'impostos',
           `Fecho Fiscal — ${monthLabel}`,
-          `IRC (18%): ${formatCurrency(taxPaid)}${
+          `IRC (${taxRatePct}%): ${formatCurrency(taxPaid)}${
             investorDividends > 0 ? ` · Dividendos: ${formatCurrency(investorDividends)}` : ''
           }`,
           -(taxPaid + investorDividends),
@@ -1655,7 +1989,7 @@ export function advanceSimulationDay(prev: GameState): DayTickResult {
       toasts.push({
         id: `tax_${closingDay}`,
         title: `Fecho Contabilístico — ${monthLabel}`,
-        detail: `IRC pago: ${formatCurrency(taxPaid)}${
+        detail: `IRC (${taxRatePct}%) pago: ${formatCurrency(taxPaid)}${
           investorDividends > 0 ? ` · Dividendos investidores: ${formatCurrency(investorDividends)}` : ''
         }.`,
         tone: 'info',
@@ -1854,6 +2188,284 @@ export function advanceSimulationDay(prev: GameState): DayTickResult {
     }
   }
 
+  // 3b. Empire Daily Progression: Factory Auto-Production, R&D, VIP Club, B2B, Stocks/IPO, Annual Goals, Economic Cycle
+  let customProducts = [...(working.customProducts ?? [])];
+  const nextCompletedResearch = [...(emp.completedResearch ?? [])];
+  let nextActiveResearch = emp.activeResearch ? { ...emp.activeResearch } : null;
+
+  // Factory automatic daily production
+  if (emp.factoryLevel > 0) {
+    const fTier = FACTORY_TIERS.find((t) => t.level === emp.factoryLevel);
+    const targetProd =
+      (emp.factoryProductId ? getProductById(working, emp.factoryProductId) : null) ??
+      allProducts.find((p) => inventory[p.id]?.listed) ??
+      PRODUCTS[0];
+    if (fTier && targetProd) {
+      const producedQty =
+        targetProd.slotSize >= 8
+          ? Math.max(1, Math.floor(fTier.dailyAutoUnits / Math.max(2, Math.floor(targetProd.slotSize / 2))))
+          : fTier.dailyAutoUnits;
+      const freeWhSlots = Math.max(0, capacity - usedSlots);
+      const maxFit = Math.floor(freeWhSlots / Math.max(1, targetProd.slotSize));
+      const actualProduced = Math.min(producedQty, maxFit);
+      if (actualProduced > 0) {
+        const prevItem = inventory[targetProd.id] ?? {
+          productId: targetProd.id,
+          quantity: 0,
+          avgCost: targetProd.supplierPrice,
+          sellingPrice: targetProd.suggestedPrice,
+          listed: true,
+          flashSale: false,
+          autoRestockThreshold: 0,
+          autoRestockQty: 15,
+          totalUnitsSold: 0,
+          totalRevenue: 0,
+        };
+        const factoryUnitCost = Math.round(targetProd.supplierPrice * 0.48 * 100) / 100;
+        const newQty = prevItem.quantity + actualProduced;
+        const newAvgCost =
+          (prevItem.quantity * prevItem.avgCost + actualProduced * factoryUnitCost) / newQty;
+        inventory[targetProd.id] = {
+          ...prevItem,
+          quantity: newQty,
+          avgCost: Math.round(newAvgCost * 100) / 100,
+          listed: prevItem.quantity === 0 ? true : prevItem.listed,
+        };
+        usedSlots += actualProduced * targetProd.slotSize;
+      }
+    }
+  }
+
+  // R&D project completion
+  if (nextActiveResearch && nextDay >= nextActiveResearch.endDay) {
+    const proj = RESEARCH_PROJECTS.find((r) => r.id === nextActiveResearch?.projectId);
+    if (proj && !nextCompletedResearch.includes(proj.id)) {
+      nextCompletedResearch.push(proj.id);
+      xp += 450;
+      if (proj.unlocksProduct && !customProducts.some((p) => p.id === proj.unlocksProduct?.id)) {
+        customProducts = [...customProducts, proj.unlocksProduct];
+        inventory[proj.unlocksProduct.id] = {
+          productId: proj.unlocksProduct.id,
+          quantity: proj.unlocksProduct.slotSize >= 10 ? 2 : 8,
+          avgCost: proj.unlocksProduct.supplierPrice,
+          sellingPrice: proj.unlocksProduct.suggestedPrice,
+          listed: true,
+          flashSale: false,
+          autoRestockThreshold: 0,
+          autoRestockQty: 5,
+          totalUnitsSold: 0,
+          totalRevenue: 0,
+        };
+      }
+      toasts.push({
+        id: `rd_done_${nextDay}_${proj.id}`,
+        title: `Pesquisa I&D concluída: ${proj.name}`,
+        detail: proj.effectLabel,
+        tone: 'success',
+      });
+    }
+    nextActiveResearch = null;
+  }
+
+  // VIP Club member growth & 1st of month recurring billing
+  const nextVipClub = { ...emp.vipClub };
+  let vipBillingIncome = 0;
+  if (nextVipClub.active) {
+    const feeFactor = nextVipClub.monthlyFee <= 5 ? 1.4 : nextVipClub.monthlyFee <= 8 ? 1.0 : 0.65;
+    const cmoFactor = empBonus.hasCmo ? 1.5 : 1.0;
+    const newMembers = Math.max(
+      1,
+      Math.round((today.orders * 0.28 + working.brandAwareness * 0.12) * feeFactor * cmoFactor)
+    );
+    nextVipClub.members += newMembers;
+
+    const monthKey = `${nextCal.year}-${nextCal.monthIndex + 1}`;
+    if (
+      nextCal.dayOfMonth === 1 &&
+      nextVipClub.members > 0 &&
+      nextVipClub.lastBillingMonthKey !== monthKey
+    ) {
+      vipBillingIncome = Math.round(nextVipClub.members * nextVipClub.monthlyFee * 100) / 100;
+      cash = Math.round((cash + vipBillingIncome) * 100) / 100;
+      stats.totalRevenue = Math.round((stats.totalRevenue + vipBillingIncome) * 100) / 100;
+      monthProfitAccumulator = Math.round((monthProfitAccumulator + vipBillingIncome) * 100) / 100;
+      nextVipClub.totalRevenue = Math.round((nextVipClub.totalRevenue + vipBillingIncome) * 100) / 100;
+      nextVipClub.lastBillingMonthKey = monthKey;
+      newTx.push(
+        createCashTx(
+          nextDay,
+          'vendas',
+          `Subscrições Clube VIP — ${nextCal.monthName} ${nextCal.year}`,
+          `${nextVipClub.members} membros × ${formatCurrency(nextVipClub.monthlyFee, 2)}/mês`,
+          vipBillingIncome,
+          cash
+        )
+      );
+      toasts.push({
+        id: `vip_bill_${nextDay}`,
+        title: `Receita Clube VIP — ${nextCal.monthName}`,
+        detail: `${nextVipClub.members} subscritores pagos: +${formatCurrency(vipBillingIncome, 2)}.`,
+        tone: 'success',
+      });
+    }
+  }
+
+  // B2B Contracts expiry & fresh proposals
+  const updatedContracts: B2BContract[] = [];
+  for (const c of emp.b2bContracts ?? []) {
+    if (c.status === 'ativo' && c.deadlineDay < nextDay) {
+      cash = Math.round((cash - c.penaltyCash) * 100) / 100;
+      newTx.push(
+        createCashTx(
+          nextDay,
+          'outros',
+          `Penalização Contrato B2B (${c.clientName})`,
+          `Prazo expirado sem entrega de ${c.quantity}x ${c.productName}`,
+          -c.penaltyCash,
+          cash
+        )
+      );
+      toasts.push({
+        id: `b2b_fail_${nextDay}_${c.id}`,
+        title: `Contrato B2B falhado: ${c.clientName}`,
+        detail: `Multa contratual de -${formatCurrency(c.penaltyCash)} por atraso na entrega.`,
+        tone: 'warning',
+      });
+      updatedContracts.push({ ...c, status: 'falhado' });
+    } else if (c.status === 'disponivel' && c.deadlineDay <= nextDay + 3) {
+      // Remove stale unaccepted offers
+      continue;
+    } else {
+      updatedContracts.push(c);
+    }
+  }
+  const availableCount = updatedContracts.filter((c) => c.status === 'disponivel').length;
+  if (availableCount < 3 && (nextDay % 2 === 0 || availableCount === 0)) {
+    updatedContracts.unshift(generateB2BContract(working, nextDay));
+  }
+  const trimmedContracts = [
+    ...updatedContracts.filter((c) => c.status === 'ativo' || c.status === 'disponivel'),
+    ...updatedContracts
+      .filter((c) => c.status === 'concluido' || c.status === 'falhado')
+      .slice(0, 6),
+  ];
+
+  // Economic Cycle quarterly transition
+  let nextCycle = { ...emp.economicCycle };
+  if (nextDay >= nextCycle.nextReviewDay) {
+    const cycleIds: EconomicCycleId[] = ['estavel', 'expansao', 'boom_tech', 'inflacao', 'recessao'];
+    const candidates = cycleIds.filter((id) => id !== nextCycle.id);
+    const chosenId = pickRandom(candidates);
+    const def = ECONOMIC_CYCLES[chosenId];
+    nextCycle = {
+      id: chosenId,
+      ...def,
+      startedDay: nextDay,
+      nextReviewDay: nextDay + 35 + Math.floor(Math.random() * 20),
+    };
+    toasts.push({
+      id: `econ_${nextDay}_${chosenId}`,
+      title: `Novo Ciclo Económico: ${def.name}`,
+      detail: def.description,
+      tone: chosenId === 'recessao' || chosenId === 'inflacao' ? 'warning' : 'info',
+    });
+  }
+
+  // Market Stocks & IPO Share Price update
+  const nextMarketStocks = (emp.ipo?.marketStocks ?? INITIAL_MARKET_STOCKS).map((st) => {
+    const drift = nextCycle.stockMarketBias + (Math.random() - 0.48) * st.volatility;
+    const newPrice = Math.max(5, Math.round(st.price * (1 + drift) * 100) / 100);
+    return {
+      ...st,
+      prevPrice: st.price,
+      price: newPrice,
+      history: [...st.history.slice(-19), newPrice],
+    };
+  });
+
+  const nextIpo = {
+    ...emp.ipo,
+    marketStocks: nextMarketStocks,
+  };
+  if (nextIpo.isPublic) {
+    const approxVal = calculateCompanyValuation({
+      ...working,
+      cash,
+      brandAwareness,
+      financialHistory: [...working.financialHistory.slice(-44), financialRecord],
+    });
+    const fundamentalPrice = approxVal / Math.max(1000, nextIpo.totalShares);
+    const sentiment = 1 + nextCycle.stockMarketBias * 2 + (Math.random() - 0.48) * 0.06;
+    const blended = nextIpo.sharePrice * 0.65 + fundamentalPrice * 0.35;
+    const newSharePrice = Math.max(1, Math.round(blended * sentiment * 100) / 100);
+    nextIpo.sharePrice = newSharePrice;
+    nextIpo.priceHistory = [
+      ...(nextIpo.priceHistory ?? []).slice(-23),
+      { day: nextDay, price: newSharePrice },
+    ];
+  }
+
+  // Annual Board Goal progression & year rollover
+  let nextAnnualGoal = {
+    ...emp.annualGoal,
+    yearRevenue: Math.round((emp.annualGoal.yearRevenue + netSalesRevenue + vipBillingIncome) * 100) / 100,
+    yearOrders: emp.annualGoal.yearOrders + today.orders,
+  };
+  let completedAnnualGoalsCount = emp.completedAnnualGoalsCount ?? 0;
+
+  if (
+    !nextAnnualGoal.claimed &&
+    nextAnnualGoal.yearRevenue >= nextAnnualGoal.targetRevenue &&
+    nextAnnualGoal.yearOrders >= nextAnnualGoal.targetOrders
+  ) {
+    nextAnnualGoal.claimed = true;
+    completedAnnualGoalsCount += 1;
+    cash = Math.round((cash + nextAnnualGoal.rewardCash) * 100) / 100;
+    xp += nextAnnualGoal.rewardXp;
+    newTx.push(
+      createCashTx(
+        nextDay,
+        'outros',
+        `Prémio Meta Anual ${nextAnnualGoal.year}`,
+        `Objetivo anual do conselho atingido com sucesso`,
+        nextAnnualGoal.rewardCash,
+        cash
+      )
+    );
+    toasts.push({
+      id: `goal_${nextAnnualGoal.year}`,
+      title: `Meta Anual ${nextAnnualGoal.year} concluída!`,
+      detail: `Recebeste bónus de +${formatCurrency(nextAnnualGoal.rewardCash)} e +${nextAnnualGoal.rewardXp} XP.`,
+      tone: 'success',
+    });
+  }
+
+  if (nextCal.year > nextAnnualGoal.year) {
+    nextAnnualGoal = {
+      year: nextCal.year,
+      targetRevenue: Math.round(nextAnnualGoal.targetRevenue * 2.1),
+      targetOrders: Math.round(nextAnnualGoal.targetOrders * 1.8),
+      yearRevenue: 0,
+      yearOrders: 0,
+      rewardCash: Math.round(nextAnnualGoal.rewardCash * 1.9),
+      rewardXp: Math.round(nextAnnualGoal.rewardXp * 1.5),
+      claimed: false,
+    };
+  }
+
+  const nextEmpire: EmpireState = {
+    ...emp,
+    physicalStores: nextPhysicalStores,
+    b2bContracts: trimmedContracts,
+    ipo: nextIpo,
+    vipClub: nextVipClub,
+    completedResearch: nextCompletedResearch,
+    activeResearch: nextActiveResearch,
+    annualGoal: nextAnnualGoal,
+    completedAnnualGoalsCount,
+    economicCycle: nextCycle,
+  };
+
   const nextCampaigns: ActiveCampaign[] = working.activeCampaigns.filter(
     (c) => c.endDay >= nextDay
   );
@@ -1869,6 +2481,7 @@ export function advanceSimulationDay(prev: GameState): DayTickResult {
     companyLevel: getCompanyLevelFromXp(xp),
     brandAwareness,
     customerRating,
+    customProducts,
     inventory,
     marketPriceFactors,
     shipments: remainingShipments,
@@ -1885,6 +2498,7 @@ export function advanceSimulationDay(prev: GameState): DayTickResult {
     loans: nextLoans,
     financialHistory: [...working.financialHistory.slice(-44), financialRecord],
     cashLedger: [...newTx.reverse(), ...(working.cashLedger ?? [])].slice(0, 100),
+    empire: nextEmpire,
     stats,
   };
 

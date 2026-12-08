@@ -13,10 +13,10 @@ import {
 } from 'lucide-react';
 import { INVESTOR_ROUNDS, LOAN_OFFERS, STAFF_ROLES } from '../data/gameData';
 import {
-  CORPORATE_TAX_RATE,
   calculateCompanyValuation,
   getCashDiagnosis,
   getDailyFixedCosts,
+  getEmpireBonuses,
   getMonthlyPayroll,
 } from '../engine/simulation';
 import {
@@ -80,8 +80,10 @@ export function ManagementPanel({
   const valuation = calculateCompanyValuation(state);
   const founderEquity = state.founderEquityPercent ?? 100;
   const investorEquity = 100 - founderEquity;
+  const empireBonuses = getEmpireBonuses(state);
+  const taxRatePct = Math.round(empireBonuses.effectiveTaxRate * 100);
   const monthTaxEstimate = Math.round(
-    Math.max(0, state.monthProfitAccumulator ?? 0) * CORPORATE_TAX_RATE
+    Math.max(0, state.monthProfitAccumulator ?? 0) * empireBonuses.effectiveTaxRate
   );
   const daysToTaxClose = calendar.daysUntilMonthEnd;
   const accruedPayroll = state.accruedPayroll ?? 0;
@@ -253,7 +255,7 @@ export function ManagementPanel({
             {formatCurrency(monthTaxEstimate)}
           </div>
           <p className="text-xs text-slate-500 mt-1.5">
-            Taxa 18% s/ lucro ·{' '}
+            Taxa {taxRatePct}% s/ lucro{empireBonuses.hasCfo ? ' (CFO)' : ''} ·{' '}
             {daysToTaxClose === 0
               ? `Fecha hoje (${monthEndCal.shortDateLabel})`
               : `Fecha em ${monthEndCal.shortDateLabel} (${daysToTaxClose} ${
@@ -644,7 +646,7 @@ export function ManagementPanel({
             <div className="mt-5 pt-4 border-t border-slate-100">
               <h4 className="text-xs font-semibold text-slate-700 flex items-center gap-1.5 mb-2">
                 <Receipt className="w-3.5 h-3.5 text-slate-400" />
-                Últimos Fechos Fiscais (IRC 18%)
+                Últimos Fechos Fiscais (IRC {taxRatePct}%)
               </h4>
               <div className="space-y-1.5 text-xs">
                 {state.taxHistory.slice(0, 4).map((t) => {
@@ -709,6 +711,14 @@ export function ManagementPanel({
                 {formatCurrency(fixedCosts.marketsCompliance)}
               </span>
             </div>
+            {fixedCosts.empireUpkeep > 0 && (
+              <div className="py-2 flex justify-between">
+                <span className="text-slate-600">Império (Lojas, Fábrica, App, Sede)</span>
+                <span className="font-mono tabular-nums text-slate-900">
+                  {formatCurrency(fixedCosts.empireUpkeep)}
+                </span>
+              </div>
+            )}
             <div className="py-2 flex justify-between">
               <span className="text-slate-600">Salários da Equipa (Dia {PAYROLL_DAY_OF_MONTH})</span>
               <span className="font-mono tabular-nums text-slate-500">

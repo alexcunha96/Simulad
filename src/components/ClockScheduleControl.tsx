@@ -13,6 +13,8 @@ import {
 } from 'lucide-react';
 import {
   getDailyFixedCosts,
+  getEmpire,
+  getEmpireBonuses,
   getMonthlyPayroll,
   getWorkSchedule,
   getWorkScheduleImpact,
@@ -135,6 +137,18 @@ export function ClockScheduleControl({
     return map;
   }, [state.shipments]);
 
+  const emp = getEmpire(state);
+  const empBonuses = getEmpireBonuses(state);
+  const b2bDeadlinesByDay = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const c of emp.b2bContracts) {
+      if (c.status === 'ativo') {
+        map.set(c.deadlineDay, (map.get(c.deadlineDay) ?? 0) + 1);
+      }
+    }
+    return map;
+  }, [emp.b2bContracts]);
+
   const campaignDaysSet = useMemo(() => {
     const set = new Set<number>();
     for (const c of state.activeCampaigns) {
@@ -175,6 +189,9 @@ export function ClockScheduleControl({
 
   const selectedCal = getCalendarDate(selectedSimDay);
   const selectedShipments = shipmentCountByDay.get(selectedSimDay) ?? 0;
+  const selectedB2BCount = b2bDeadlinesByDay.get(selectedSimDay) ?? 0;
+  const selectedIsResearchEnd = emp.activeResearch?.endDay === selectedSimDay;
+  const selectedIsVipBilling = emp.vipClub.active && selectedCal.dayOfMonth === 1;
   const selectedHasCampaign = campaignDaysSet.has(selectedSimDay);
   const selectedPaidPayroll = (state.payrollHistory ?? []).find(
     (p) => p.dayPaid === selectedSimDay
@@ -369,6 +386,8 @@ export function ClockScheduleControl({
                       const isPast = cell.simDay < state.day;
                       const hasShipment = (shipmentCountByDay.get(cell.simDay) ?? 0) > 0;
                       const hasCampaign = campaignDaysSet.has(cell.simDay);
+                      const hasB2B = (b2bDeadlinesByDay.get(cell.simDay) ?? 0) > 0;
+                      const hasResearchEnd = emp.activeResearch?.endDay === cell.simDay;
 
                       return (
                         <button
@@ -405,12 +424,18 @@ export function ClockScheduleControl({
                                 title="Fecho Fiscal IRC"
                               />
                             )}
-                            {hasShipment && (
+                            {(hasShipment || hasB2B || hasResearchEnd) && (
                               <span
                                 className={`w-1.5 h-1.5 rounded-full ${
                                   isToday || isSelected ? 'bg-sky-200' : 'bg-sky-500'
                                 }`}
-                                title="Chegada de encomenda"
+                                title={
+                                  hasB2B
+                                    ? 'Prazo de contrato B2B'
+                                    : hasResearchEnd
+                                      ? 'Conclusão de projeto I&D'
+                                      : 'Chegada de encomenda'
+                                }
                               />
                             )}
                             {(cell.specialPeriod || hasCampaign) && (
@@ -475,7 +500,32 @@ export function ClockScheduleControl({
                   {selectedCal.isLastDayOfMonth && (
                     <p className="text-rose-800">
                       <strong>Fecho Contabilístico ({selectedCal.shortDateLabel}):</strong>{' '}
-                      Apuramento do IRC (18%) e dividendos do mês de {selectedCal.monthName}.
+                      Apuramento do IRC ({Math.round(empBonuses.effectiveTaxRate * 100)}%) e
+                      dividendos do mês de {selectedCal.monthName}.
+                    </p>
+                  )}
+
+                  {selectedIsVipBilling && (
+                    <p className="text-blue-800">
+                      <strong>Clube VIP (Dia 1):</strong> Renovação mensal de{' '}
+                      {emp.vipClub.members} membros (~
+                      {formatCurrency(emp.vipClub.members * emp.vipClub.monthlyFee, 2)}).
+                    </p>
+                  )}
+
+                  {selectedB2BCount > 0 && (
+                    <p className="text-blue-800">
+                      <strong>Prazo B2B:</strong> {selectedB2BCount}{' '}
+                      {selectedB2BCount === 1
+                        ? 'contrato empresarial termina'
+                        : 'contratos empresariais terminam'}{' '}
+                      neste dia.
+                    </p>
+                  )}
+
+                  {selectedIsResearchEnd && (
+                    <p className="text-emerald-800">
+                      <strong>Laboratório I&D:</strong> Conclusão prevista da investigação atual.
                     </p>
                   )}
 
@@ -498,6 +548,9 @@ export function ClockScheduleControl({
 
                   {!selectedCal.isPayrollDay &&
                     !selectedCal.isLastDayOfMonth &&
+                    !selectedIsVipBilling &&
+                    selectedB2BCount === 0 &&
+                    !selectedIsResearchEnd &&
                     selectedShipments === 0 &&
                     !selectedCal.specialPeriod && (
                       <p className="text-slate-500">

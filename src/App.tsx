@@ -1,6 +1,7 @@
 import { ChangeEvent, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Award,
+  Crown,
   FastForward,
   Home,
   LayoutDashboard,
@@ -20,6 +21,7 @@ import {
 } from 'lucide-react';
 import { AchievementsPanel } from './components/AchievementsPanel';
 import { ClockScheduleControl } from './components/ClockScheduleControl';
+import { EmpirePanel } from './components/EmpirePanel';
 import { ManagementPanel } from './components/ManagementPanel';
 import { MarketPanel } from './components/MarketPanel';
 import { MarketingPanel } from './components/MarketingPanel';
@@ -48,14 +50,30 @@ import {
   WAREHOUSE_UPGRADES,
 } from './data/gameData';
 import {
+  EXECUTIVES,
+  FACTORY_TIERS,
+  HEADQUARTERS_TIERS,
+  IPO_MIN_COMPANY_LEVEL,
+  IPO_MIN_VALUATION,
+  MOBILE_APP_TIERS,
+  PHYSICAL_STORES,
+  PHYSICAL_STORE_LEVEL_LABELS,
+  RESEARCH_PROJECTS,
+  VIP_CLUB_SETUP_COST,
+} from './data/empireData';
+import {
   DEFAULT_WORK_SCHEDULE,
   SAVE_SLOTS_STORAGE_KEY,
   SAVE_STORAGE_KEY,
   advanceSimulationDay,
+  calculateCompanyValuation,
   createCashTx,
   createEmptyTodayProgress,
+  createInitialEmpireState,
   createInitialGameState,
   getCashDiagnosis,
+  getEmpire,
+  getEmpireBonuses,
   getSupplierDeliveryInfo,
   getSupplierUnitPrice,
   getUsedWarehouseSlots,
@@ -68,6 +86,7 @@ import {
   CeoDilemmaOption,
   CompetitorState,
   EmailCampaignDef,
+  ExecutiveRoleId,
   GameState,
   InvestorRoundDef,
   LoanOfferDef,
@@ -129,6 +148,31 @@ function hydrateGameState(parsed: Partial<GameState>): GameState {
       parsed.todayProgress && parsed.todayProgress.day === parsed.day
         ? parsed.todayProgress
         : createEmptyTodayProgress(parsed.day),
+    empire: (() => {
+      const baseEmp = createInitialEmpireState();
+      const pe = parsed.empire;
+      if (!pe) return baseEmp;
+      return {
+        ...baseEmp,
+        ...pe,
+        physicalStores: pe.physicalStores ?? baseEmp.physicalStores,
+        b2bContracts: pe.b2bContracts ?? baseEmp.b2bContracts,
+        completedResearch: pe.completedResearch ?? baseEmp.completedResearch,
+        hiredExecutives: pe.hiredExecutives ?? baseEmp.hiredExecutives,
+        ipo: {
+          ...baseEmp.ipo,
+          ...(pe.ipo ?? {}),
+          priceHistory: pe.ipo?.priceHistory ?? baseEmp.ipo.priceHistory,
+          marketStocks:
+            pe.ipo?.marketStocks && pe.ipo.marketStocks.length > 0
+              ? pe.ipo.marketStocks
+              : baseEmp.ipo.marketStocks,
+        },
+        vipClub: { ...baseEmp.vipClub, ...(pe.vipClub ?? {}) },
+        annualGoal: { ...baseEmp.annualGoal, ...(pe.annualGoal ?? {}) },
+        economicCycle: { ...baseEmp.economicCycle, ...(pe.economicCycle ?? {}) },
+      };
+    })(),
   };
 }
 
@@ -162,6 +206,7 @@ const NAV_ITEMS: { id: NavSection; label: string; icon: typeof LayoutDashboard }
   { id: 'publicidade', label: 'Publicidade', icon: Megaphone },
   { id: 'mercado', label: 'Mercado & Rivais', icon: Swords },
   { id: 'gestao', label: 'Equipa & Finanças', icon: Users },
+  { id: 'imperio', label: 'Império & Expansão', icon: Crown },
   { id: 'conquistas', label: 'Conquistas', icon: Award },
 ];
 
@@ -1432,6 +1477,747 @@ export default function App() {
     ]);
   };
 
+  // Empire & Expansion Handlers
+  const handleOpenPhysicalStore = (storeId: string) => {
+    if (!ensureWorkingHours()) return;
+    const def = PHYSICAL_STORES.find((s) => s.id === storeId);
+    const emp = getEmpire(state);
+    if (!def || state.companyLevel < def.minCompanyLevel || state.cash < def.openCost) return;
+    if (emp.physicalStores.some((s) => s.storeId === storeId)) return;
+
+    playSound('upgrade', state.soundEnabled);
+    setState((prev) => {
+      const prevEmp = getEmpire(prev);
+      const nextCash = Math.round((prev.cash - def.openCost) * 100) / 100;
+      return {
+        ...prev,
+        cash: nextCash,
+        xp: prev.xp + 180,
+        brandAwareness: Math.min(100, Math.round((prev.brandAwareness + def.brandBonus) * 10) / 10),
+        cashLedger: [
+          createCashTx(
+            prev.day,
+            'upgrades',
+            `Loja Física: ${def.city}`,
+            `Abertura Pop-Up Store · Renda ${formatCurrency(def.dailyRent)}/dia`,
+            -def.openCost,
+            nextCash
+          ),
+          ...(prev.cashLedger ?? []),
+        ].slice(0, 100),
+        empire: {
+          ...prevEmp,
+          physicalStores: [
+            ...prevEmp.physicalStores,
+            { storeId: def.id, level: 1, openedDay: prev.day, totalRevenue: 0 },
+          ],
+        },
+      };
+    });
+
+    pushToasts([
+      {
+        id: `store_open_${Date.now()}`,
+        title: `Loja aberta em ${def.city}!`,
+        detail: `Pop-Up Store inaugurada em ${def.district} (+${def.brandBonus} notoriedade).`,
+        tone: 'success',
+      },
+    ]);
+  };
+
+  const handleUpgradePhysicalStore = (storeId: string) => {
+    if (!ensureWorkingHours()) return;
+    const def = PHYSICAL_STORES.find((s) => s.id === storeId);
+    const emp = getEmpire(state);
+    const owned = emp.physicalStores.find((s) => s.storeId === storeId);
+    if (!def || !owned || owned.level >= 3) return;
+    const cost = Math.round(def.openCost * (owned.level === 1 ? 0.85 : 1.35));
+    if (state.cash < cost) return;
+    const nextLevel = owned.level + 1;
+
+    playSound('upgrade', state.soundEnabled);
+    setState((prev) => {
+      const prevEmp = getEmpire(prev);
+      const nextCash = Math.round((prev.cash - cost) * 100) / 100;
+      return {
+        ...prev,
+        cash: nextCash,
+        xp: prev.xp + 150 * nextLevel,
+        brandAwareness: Math.min(100, Math.round((prev.brandAwareness + 4) * 10) / 10),
+        cashLedger: [
+          createCashTx(
+            prev.day,
+            'upgrades',
+            `Remodelação Loja ${def.city}`,
+            `Evolução para ${PHYSICAL_STORE_LEVEL_LABELS[nextLevel]}`,
+            -cost,
+            nextCash
+          ),
+          ...(prev.cashLedger ?? []),
+        ].slice(0, 100),
+        empire: {
+          ...prevEmp,
+          physicalStores: prevEmp.physicalStores.map((s) =>
+            s.storeId === storeId ? { ...s, level: nextLevel } : s
+          ),
+        },
+      };
+    });
+
+    pushToasts([
+      {
+        id: `store_up_${Date.now()}`,
+        title: `${def.city} agora é ${PHYSICAL_STORE_LEVEL_LABELS[nextLevel]}!`,
+        detail: 'As vendas presenciais e o tráfego orgânico da loja aumentaram significativamente.',
+        tone: 'success',
+      },
+    ]);
+  };
+
+  const handleAcceptB2BContract = (contractId: string) => {
+    if (!ensureWorkingHours()) return;
+    const emp = getEmpire(state);
+    const activeCount = emp.b2bContracts.filter((c) => c.status === 'ativo').length;
+    const target = emp.b2bContracts.find((c) => c.id === contractId && c.status === 'disponivel');
+    if (!target || activeCount >= 3) return;
+
+    playSound('click', state.soundEnabled);
+    setState((prev) => {
+      const prevEmp = getEmpire(prev);
+      return {
+        ...prev,
+        empire: {
+          ...prevEmp,
+          b2bContracts: prevEmp.b2bContracts.map((c) =>
+            c.id === contractId ? { ...c, status: 'ativo' as const } : c
+          ),
+        },
+      };
+    });
+
+    pushToasts([
+      {
+        id: `b2b_acc_${Date.now()}`,
+        title: `Contrato B2B aceite: ${target.clientName}`,
+        detail: `Prepara ${target.quantity}x ${target.productName} até ${getCalendarDate(target.deadlineDay).compactDateLabel}.`,
+        tone: 'info',
+      },
+    ]);
+  };
+
+  const handleFulfillB2BContract = (contractId: string) => {
+    if (!ensureWorkingHours()) return;
+    const emp = getEmpire(state);
+    const contract = emp.b2bContracts.find((c) => c.id === contractId && c.status === 'ativo');
+    if (!contract) return;
+    const invItem = state.inventory[contract.productId];
+    if (!invItem || invItem.quantity < contract.quantity) return;
+
+    playSound('achievement', state.soundEnabled);
+    setState((prev) => {
+      const prevEmp = getEmpire(prev);
+      const item = prev.inventory[contract.productId];
+      if (!item || item.quantity < contract.quantity) return prev;
+      const cogs = Math.round(item.avgCost * contract.quantity * 100) / 100;
+      const profit = Math.round((contract.rewardCash - cogs) * 100) / 100;
+      const nextCash = Math.round((prev.cash + contract.rewardCash) * 100) / 100;
+
+      return {
+        ...prev,
+        cash: nextCash,
+        xp: prev.xp + contract.rewardXp,
+        monthProfitAccumulator: Math.round(((prev.monthProfitAccumulator ?? 0) + profit) * 100) / 100,
+        brandAwareness: Math.min(100, Math.round((prev.brandAwareness + 2.5) * 10) / 10),
+        inventory: {
+          ...prev.inventory,
+          [contract.productId]: {
+            ...item,
+            quantity: item.quantity - contract.quantity,
+            totalUnitsSold: item.totalUnitsSold + contract.quantity,
+            totalRevenue: Math.round((item.totalRevenue + contract.rewardCash) * 100) / 100,
+          },
+        },
+        stats: {
+          ...prev.stats,
+          totalRevenue: Math.round((prev.stats.totalRevenue + contract.rewardCash) * 100) / 100,
+          totalProfit: Math.round((prev.stats.totalProfit + profit) * 100) / 100,
+          totalOrders: prev.stats.totalOrders + 1,
+          totalUnitsSold: prev.stats.totalUnitsSold + contract.quantity,
+        },
+        cashLedger: [
+          createCashTx(
+            prev.day,
+            'vendas',
+            `Contrato B2B: ${contract.clientName}`,
+            `${contract.quantity}x ${contract.productName} entregues`,
+            contract.rewardCash,
+            nextCash
+          ),
+          ...(prev.cashLedger ?? []),
+        ].slice(0, 100),
+        empire: {
+          ...prevEmp,
+          completedB2BCount: prevEmp.completedB2BCount + 1,
+          annualGoal: {
+            ...prevEmp.annualGoal,
+            yearRevenue: Math.round((prevEmp.annualGoal.yearRevenue + contract.rewardCash) * 100) / 100,
+            yearOrders: prevEmp.annualGoal.yearOrders + 1,
+          },
+          b2bContracts: prevEmp.b2bContracts.map((c) =>
+            c.id === contractId ? { ...c, status: 'concluido' as const } : c
+          ),
+        },
+      };
+    });
+
+    pushToasts([
+      {
+        id: `b2b_done_${Date.now()}`,
+        title: `Contrato B2B entregue!`,
+        detail: `${contract.clientName} liquidou +${formatCurrency(contract.rewardCash)} (+${contract.rewardXp} XP).`,
+        tone: 'success',
+      },
+    ]);
+  };
+
+  const handleLaunchIpo = (ticker: string, floatPercent: 10 | 20) => {
+    if (!ensureWorkingHours()) return;
+    const emp = getEmpire(state);
+    const valuation = calculateCompanyValuation(state);
+    const founderEq = state.founderEquityPercent ?? 100;
+    const cleanTicker = ticker.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 5);
+    if (
+      emp.ipo.isPublic ||
+      cleanTicker.length < 3 ||
+      valuation < IPO_MIN_VALUATION ||
+      state.companyLevel < IPO_MIN_COMPANY_LEVEL ||
+      founderEq - floatPercent < 40
+    ) {
+      return;
+    }
+
+    const totalShares = 10000;
+    const sharePrice = Math.max(1, Math.round((valuation / totalShares) * 100) / 100);
+    const raised = Math.round(valuation * (floatPercent / 100) * 1.15);
+
+    playSound('achievement', state.soundEnabled);
+    setState((prev) => {
+      const prevEmp = getEmpire(prev);
+      const nextCash = Math.round((prev.cash + raised) * 100) / 100;
+      return {
+        ...prev,
+        cash: nextCash,
+        founderEquityPercent: (prev.founderEquityPercent ?? 100) - floatPercent,
+        xp: prev.xp + 600,
+        brandAwareness: Math.min(100, Math.round((prev.brandAwareness + 15) * 10) / 10),
+        cashLedger: [
+          createCashTx(
+            prev.day,
+            'financiamento',
+            `Entrada em Bolsa (IPO ${cleanTicker})`,
+            `Dispersão de ${floatPercent}% · ${formatCurrency(sharePrice, 2)}/ação`,
+            raised,
+            nextCash
+          ),
+          ...(prev.cashLedger ?? []),
+        ].slice(0, 100),
+        empire: {
+          ...prevEmp,
+          ipo: {
+            ...prevEmp.ipo,
+            isPublic: true,
+            ticker: cleanTicker,
+            ipoDay: prev.day,
+            totalShares,
+            publicFloatPercent: floatPercent,
+            sharePrice,
+            priceHistory: [{ day: prev.day, price: sharePrice }],
+            totalRaisedInIpo: raised,
+          },
+        },
+      };
+    });
+
+    pushToasts([
+      {
+        id: `ipo_launch_${Date.now()}`,
+        title: `IPO concluído! ${cleanTicker} entrou em Bolsa`,
+        detail: `Captaste +${formatCurrency(raised)} a ${formatCurrency(sharePrice, 2)} por ação.`,
+        tone: 'success',
+      },
+    ]);
+  };
+
+  const handleBuybackShares = () => {
+    if (!ensureWorkingHours()) return;
+    const emp = getEmpire(state);
+    if (!emp.ipo.isPublic || emp.ipo.publicFloatPercent < 5) return;
+    const cost = Math.round(emp.ipo.sharePrice * emp.ipo.totalShares * 0.05 * 1.05);
+    if (state.cash < cost) return;
+
+    playSound('upgrade', state.soundEnabled);
+    setState((prev) => {
+      const prevEmp = getEmpire(prev);
+      const nextCash = Math.round((prev.cash - cost) * 100) / 100;
+      return {
+        ...prev,
+        cash: nextCash,
+        founderEquityPercent: Math.min(100, (prev.founderEquityPercent ?? 100) + 5),
+        cashLedger: [
+          createCashTx(
+            prev.day,
+            'financiamento',
+            `Recompra de Ações (${prevEmp.ipo.ticker})`,
+            '+5% de participação recuperada em Bolsa',
+            -cost,
+            nextCash
+          ),
+          ...(prev.cashLedger ?? []),
+        ].slice(0, 100),
+        empire: {
+          ...prevEmp,
+          ipo: {
+            ...prevEmp.ipo,
+            publicFloatPercent: Math.max(0, prevEmp.ipo.publicFloatPercent - 5),
+          },
+        },
+      };
+    });
+
+    pushToasts([
+      {
+        id: `buyback_${Date.now()}`,
+        title: 'Recompra de ações concluída (+5% equity)',
+        detail: `Investiste ${formatCurrency(cost)} para reforçar o teu controlo acionista.`,
+        tone: 'success',
+      },
+    ]);
+  };
+
+  const handleTradeMarketStock = (ticker: string, deltaShares: number) => {
+    if (!ensureWorkingHours() || deltaShares === 0) return;
+    const emp = getEmpire(state);
+    const stock = emp.ipo.marketStocks.find((s) => s.ticker === ticker);
+    if (!stock) return;
+
+    if (deltaShares > 0) {
+      const cost = Math.round(stock.price * deltaShares * 100) / 100;
+      if (state.cash < cost) return;
+      playSound('buy', state.soundEnabled);
+      setState((prev) => {
+        const prevEmp = getEmpire(prev);
+        const nextCash = Math.round((prev.cash - cost) * 100) / 100;
+        return {
+          ...prev,
+          cash: nextCash,
+          cashLedger: [
+            createCashTx(
+              prev.day,
+              'outros',
+              `Compra Ações: ${deltaShares}x ${stock.ticker}`,
+              `${stock.name} a ${formatCurrency(stock.price, 2)}/ação`,
+              -cost,
+              nextCash
+            ),
+            ...(prev.cashLedger ?? []),
+          ].slice(0, 100),
+          empire: {
+            ...prevEmp,
+            ipo: {
+              ...prevEmp.ipo,
+              marketStocks: prevEmp.ipo.marketStocks.map((s) => {
+                if (s.ticker !== ticker) return s;
+                const newOwned = s.sharesOwned + deltaShares;
+                const newAvg =
+                  newOwned > 0
+                    ? Math.round(
+                        ((s.sharesOwned * s.avgBuyPrice + deltaShares * s.price) / newOwned) * 100
+                      ) / 100
+                    : 0;
+                return { ...s, sharesOwned: newOwned, avgBuyPrice: newAvg };
+              }),
+            },
+          },
+        };
+      });
+    } else {
+      const sellQty = Math.min(stock.sharesOwned, Math.abs(deltaShares));
+      if (sellQty <= 0) return;
+      const proceeds = Math.round(stock.price * sellQty * 100) / 100;
+      playSound('sale', state.soundEnabled);
+      setState((prev) => {
+        const prevEmp = getEmpire(prev);
+        const nextCash = Math.round((prev.cash + proceeds) * 100) / 100;
+        return {
+          ...prev,
+          cash: nextCash,
+          cashLedger: [
+            createCashTx(
+              prev.day,
+              'outros',
+              `Venda Ações: ${sellQty}x ${stock.ticker}`,
+              `${stock.name} a ${formatCurrency(stock.price, 2)}/ação`,
+              proceeds,
+              nextCash
+            ),
+            ...(prev.cashLedger ?? []),
+          ].slice(0, 100),
+          empire: {
+            ...prevEmp,
+            ipo: {
+              ...prevEmp.ipo,
+              marketStocks: prevEmp.ipo.marketStocks.map((s) => {
+                if (s.ticker !== ticker) return s;
+                const rem = s.sharesOwned - sellQty;
+                return { ...s, sharesOwned: rem, avgBuyPrice: rem > 0 ? s.avgBuyPrice : 0 };
+              }),
+            },
+          },
+        };
+      });
+    }
+  };
+
+  const handleActivateVipClub = () => {
+    if (!ensureWorkingHours()) return;
+    const emp = getEmpire(state);
+    if (emp.vipClub.active || state.cash < VIP_CLUB_SETUP_COST) return;
+
+    playSound('upgrade', state.soundEnabled);
+    setState((prev) => {
+      const prevEmp = getEmpire(prev);
+      const nextCash = Math.round((prev.cash - VIP_CLUB_SETUP_COST) * 100) / 100;
+      return {
+        ...prev,
+        cash: nextCash,
+        xp: prev.xp + 120,
+        cashLedger: [
+          createCashTx(
+            prev.day,
+            'upgrades',
+            'Lançamento Clube VIP',
+            'Plataforma de subscrições mensais (cobrança dia 1)',
+            -VIP_CLUB_SETUP_COST,
+            nextCash
+          ),
+          ...(prev.cashLedger ?? []),
+        ].slice(0, 100),
+        empire: {
+          ...prevEmp,
+          vipClub: {
+            ...prevEmp.vipClub,
+            active: true,
+            members: Math.max(12, Math.round((prev.emailSubscribers ?? 0) * 0.08)),
+          },
+        },
+      };
+    });
+
+    pushToasts([
+      {
+        id: `vip_on_${Date.now()}`,
+        title: 'Clube VIP lançado!',
+        detail: 'Os teus clientes já podem subscrever. A faturação ocorre no dia 1 de cada mês.',
+        tone: 'success',
+      },
+    ]);
+  };
+
+  const handleSetVipFee = (fee: number) => {
+    playSound('click', state.soundEnabled);
+    setState((prev) => {
+      const prevEmp = getEmpire(prev);
+      return {
+        ...prev,
+        empire: {
+          ...prevEmp,
+          vipClub: { ...prevEmp.vipClub, monthlyFee: fee },
+        },
+      };
+    });
+  };
+
+  const handleUpgradeMobileApp = () => {
+    if (!ensureWorkingHours()) return;
+    const emp = getEmpire(state);
+    const nextTier = MOBILE_APP_TIERS.find((t) => t.level === emp.mobileAppLevel + 1);
+    if (!nextTier || state.companyLevel < nextTier.minCompanyLevel || state.cash < nextTier.cost) {
+      return;
+    }
+
+    playSound('upgrade', state.soundEnabled);
+    setState((prev) => {
+      const prevEmp = getEmpire(prev);
+      const nextCash = Math.round((prev.cash - nextTier.cost) * 100) / 100;
+      return {
+        ...prev,
+        cash: nextCash,
+        xp: prev.xp + 140 * nextTier.level,
+        brandAwareness: Math.min(100, Math.round((prev.brandAwareness + 4) * 10) / 10),
+        cashLedger: [
+          createCashTx(
+            prev.day,
+            'upgrades',
+            `App Móvel: ${nextTier.name}`,
+            `+${nextTier.organicVisitsBonus} visitas/dia · +${Math.round(nextTier.conversionBonus * 100)}% conversão`,
+            -nextTier.cost,
+            nextCash
+          ),
+          ...(prev.cashLedger ?? []),
+        ].slice(0, 100),
+        empire: {
+          ...prevEmp,
+          mobileAppLevel: nextTier.level,
+        },
+      };
+    });
+
+    pushToasts([
+      {
+        id: `app_up_${Date.now()}`,
+        title: `${nextTier.name} publicada!`,
+        detail: `+${nextTier.organicVisitsBonus} visitas orgânicas/dia e maior conversão.`,
+        tone: 'success',
+      },
+    ]);
+  };
+
+  const handleUpgradeFactory = () => {
+    if (!ensureWorkingHours()) return;
+    const emp = getEmpire(state);
+    const nextTier = FACTORY_TIERS.find((t) => t.level === emp.factoryLevel + 1);
+    if (!nextTier || state.companyLevel < nextTier.minCompanyLevel || state.cash < nextTier.cost) {
+      return;
+    }
+
+    playSound('upgrade', state.soundEnabled);
+    setState((prev) => {
+      const prevEmp = getEmpire(prev);
+      const nextCash = Math.round((prev.cash - nextTier.cost) * 100) / 100;
+      return {
+        ...prev,
+        cash: nextCash,
+        xp: prev.xp + 220 * nextTier.level,
+        cashLedger: [
+          createCashTx(
+            prev.day,
+            'upgrades',
+            `Fábrica: ${nextTier.name}`,
+            `-${Math.round(nextTier.costDiscount * 100)}% custo · +${nextTier.dailyAutoUnits} un./dia`,
+            -nextTier.cost,
+            nextCash
+          ),
+          ...(prev.cashLedger ?? []),
+        ].slice(0, 100),
+        empire: {
+          ...prevEmp,
+          factoryLevel: nextTier.level,
+        },
+      };
+    });
+
+    pushToasts([
+      {
+        id: `fac_up_${Date.now()}`,
+        title: `${nextTier.name} inaugurada!`,
+        detail: `Seleciona um produto para fabricar ${nextTier.dailyAutoUnits} un./dia automaticamente.`,
+        tone: 'success',
+      },
+    ]);
+  };
+
+  const handleSelectFactoryProduct = (productId: string | null) => {
+    playSound('click', state.soundEnabled);
+    setState((prev) => {
+      const prevEmp = getEmpire(prev);
+      return {
+        ...prev,
+        empire: {
+          ...prevEmp,
+          factoryProductId: productId,
+        },
+      };
+    });
+  };
+
+  const handleStartResearch = (projectId: string) => {
+    if (!ensureWorkingHours()) return;
+    const emp = getEmpire(state);
+    const proj = RESEARCH_PROJECTS.find((p) => p.id === projectId);
+    if (
+      !proj ||
+      emp.activeResearch ||
+      emp.completedResearch.includes(projectId) ||
+      emp.factoryLevel < proj.minFactoryLevel ||
+      state.cash < proj.cost
+    ) {
+      return;
+    }
+
+    const bonuses = getEmpireBonuses(state);
+    const effectiveDays = Math.max(2, Math.round(proj.durationDays * bonuses.researchSpeedMult));
+    const endDay = state.day + effectiveDays;
+
+    playSound('upgrade', state.soundEnabled);
+    setState((prev) => {
+      const prevEmp = getEmpire(prev);
+      const nextCash = Math.round((prev.cash - proj.cost) * 100) / 100;
+      return {
+        ...prev,
+        cash: nextCash,
+        cashLedger: [
+          createCashTx(
+            prev.day,
+            'upgrades',
+            `Laboratório I&D: ${proj.name}`,
+            `Conclusão em ${getCalendarDate(endDay).compactDateLabel} (${effectiveDays}d)`,
+            -proj.cost,
+            nextCash
+          ),
+          ...(prev.cashLedger ?? []),
+        ].slice(0, 100),
+        empire: {
+          ...prevEmp,
+          activeResearch: {
+            projectId: proj.id,
+            startDay: prev.day,
+            endDay,
+          },
+        },
+      };
+    });
+
+    pushToasts([
+      {
+        id: `rd_start_${Date.now()}`,
+        title: `Investigação iniciada: ${proj.name}`,
+        detail: `Conclusão prevista para ${getCalendarDate(endDay).compactDateLabel} ${getCalendarDate(endDay).year}.`,
+        tone: 'info',
+      },
+    ]);
+  };
+
+  const handleUpgradeHq = () => {
+    if (!ensureWorkingHours()) return;
+    const emp = getEmpire(state);
+    const nextTier = HEADQUARTERS_TIERS.find((t) => t.level === emp.hqLevel + 1);
+    if (!nextTier || state.companyLevel < nextTier.minCompanyLevel || state.cash < nextTier.cost) {
+      return;
+    }
+
+    playSound('upgrade', state.soundEnabled);
+    setState((prev) => {
+      const prevEmp = getEmpire(prev);
+      const nextCash = Math.round((prev.cash - nextTier.cost) * 100) / 100;
+      return {
+        ...prev,
+        cash: nextCash,
+        xp: prev.xp + 200 * nextTier.level,
+        brandAwareness: Math.min(100, Math.round((prev.brandAwareness + 5) * 10) / 10),
+        cashLedger: [
+          createCashTx(
+            prev.day,
+            'upgrades',
+            `Sede Corporativa: ${nextTier.name}`,
+            `Até ${nextTier.maxExecutives} Diretores C-Level · +${formatCurrency(nextTier.valuationBonus)} valuation`,
+            -nextTier.cost,
+            nextCash
+          ),
+          ...(prev.cashLedger ?? []),
+        ].slice(0, 100),
+        empire: {
+          ...prevEmp,
+          hqLevel: nextTier.level,
+        },
+      };
+    });
+
+    pushToasts([
+      {
+        id: `hq_up_${Date.now()}`,
+        title: `${nextTier.name} inaugurada!`,
+        detail: `Podes contratar até ${nextTier.maxExecutives} Diretores C-Level.`,
+        tone: 'success',
+      },
+    ]);
+  };
+
+  const handleHireExecutive = (execId: ExecutiveRoleId) => {
+    if (!ensureWorkingHours()) return;
+    const emp = getEmpire(state);
+    const def = EXECUTIVES.find((e) => e.id === execId);
+    const hqTier = HEADQUARTERS_TIERS.find((t) => t.level === emp.hqLevel);
+    const maxExecs = hqTier?.maxExecutives ?? 0;
+    if (
+      !def ||
+      emp.hiredExecutives.includes(execId) ||
+      emp.hqLevel < def.minHqLevel ||
+      emp.hiredExecutives.length >= maxExecs ||
+      state.cash < def.hireCost
+    ) {
+      return;
+    }
+
+    playSound('achievement', state.soundEnabled);
+    setState((prev) => {
+      const prevEmp = getEmpire(prev);
+      const nextCash = Math.round((prev.cash - def.hireCost) * 100) / 100;
+      return {
+        ...prev,
+        cash: nextCash,
+        xp: prev.xp + 180,
+        cashLedger: [
+          createCashTx(
+            prev.day,
+            'upgrades',
+            `Contratação C-Level: ${def.title}`,
+            `${def.name} · Salário ${formatCurrency(def.monthlySalary)}/mês (dia 28)`,
+            -def.hireCost,
+            nextCash
+          ),
+          ...(prev.cashLedger ?? []),
+        ].slice(0, 100),
+        empire: {
+          ...prevEmp,
+          hiredExecutives: [...prevEmp.hiredExecutives, execId],
+        },
+      };
+    });
+
+    pushToasts([
+      {
+        id: `exec_hire_${Date.now()}`,
+        title: `${def.name} entrou para a administração!`,
+        detail: def.effectLabel,
+        tone: 'success',
+      },
+    ]);
+  };
+
+  const handleFireExecutive = (execId: ExecutiveRoleId) => {
+    const def = EXECUTIVES.find((e) => e.id === execId);
+    if (!def) return;
+    playSound('click', state.soundEnabled);
+    setState((prev) => {
+      const prevEmp = getEmpire(prev);
+      return {
+        ...prev,
+        empire: {
+          ...prevEmp,
+          hiredExecutives: prevEmp.hiredExecutives.filter((id) => id !== execId),
+        },
+      };
+    });
+    pushToasts([
+      {
+        id: `exec_fire_${Date.now()}`,
+        title: `${def.name} dispensado(a)`,
+        detail: 'O respetivo salário foi removido da folha mensal de pagamentos.',
+        tone: 'info',
+      },
+    ]);
+  };
+
   // Save Export / Import / Reset
   const handleQuickSave = () => {
     try {
@@ -1712,6 +2498,17 @@ export default function App() {
               }
               if (item.id === 'mercado' && state.activeDilemma) {
                 trailingText = 'CEO';
+              }
+              if (item.id === 'imperio') {
+                const empState = getEmpire(state);
+                const activeB2BCount = empState.b2bContracts.filter(
+                  (c) => c.status === 'ativo'
+                ).length;
+                if (empState.ipo.isPublic) {
+                  trailingText = empState.ipo.ticker;
+                } else if (activeB2BCount > 0) {
+                  trailingText = `${activeB2BCount} B2B`;
+                }
               }
               if (item.id === 'conquistas') {
                 trailingText = `${state.unlockedAchievements.length}/${ACHIEVEMENTS.length}`;
@@ -2120,6 +2917,28 @@ export default function App() {
               onTakeLoan={handleTakeLoan}
               onRepayLoan={handleRepayLoan}
               onRaiseInvestment={handleRaiseInvestment}
+            />
+          )}
+
+          {activeNav === 'imperio' && (
+            <EmpirePanel
+              state={state}
+              onOpenPhysicalStore={handleOpenPhysicalStore}
+              onUpgradePhysicalStore={handleUpgradePhysicalStore}
+              onAcceptB2BContract={handleAcceptB2BContract}
+              onFulfillB2BContract={handleFulfillB2BContract}
+              onLaunchIpo={handleLaunchIpo}
+              onBuybackShares={handleBuybackShares}
+              onTradeMarketStock={handleTradeMarketStock}
+              onActivateVipClub={handleActivateVipClub}
+              onSetVipFee={handleSetVipFee}
+              onUpgradeMobileApp={handleUpgradeMobileApp}
+              onUpgradeFactory={handleUpgradeFactory}
+              onSelectFactoryProduct={handleSelectFactoryProduct}
+              onStartResearch={handleStartResearch}
+              onUpgradeHq={handleUpgradeHq}
+              onHireExecutive={handleHireExecutive}
+              onFireExecutive={handleFireExecutive}
             />
           )}
 
