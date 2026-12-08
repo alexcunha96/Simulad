@@ -17,13 +17,18 @@ import {
   WarehouseTier,
   WarehouseUpgradeDef,
 } from '../types/game';
+import marketingStudioImg from '../assets/images/marketing_studio_1796654113659.jpg';
+import productShowcaseImg from '../assets/images/product_showcase_1796654113780.jpg';
+import storefrontBannerImg from '../assets/images/storefront_banner_1796654113115.jpg';
+import warehouseAutomatedImg from '../assets/images/warehouse_automated_1796654109481.jpg';
+import warehouseGarageImg from '../assets/images/warehouse_garage_1796654111140.jpg';
 
 export const GAME_IMAGES = {
-  warehouseGarage: '/src/assets/images/warehouse_garage_1796654111140.jpg',
-  warehouseAutomated: '/src/assets/images/warehouse_automated_1796654109481.jpg',
-  storefrontBanner: '/src/assets/images/storefront_banner_1796654113115.jpg',
-  marketingStudio: '/src/assets/images/marketing_studio_1796654113659.jpg',
-  productShowcase: '/src/assets/images/product_showcase_1796654113780.jpg',
+  warehouseGarage: warehouseGarageImg,
+  warehouseAutomated: warehouseAutomatedImg,
+  storefrontBanner: storefrontBannerImg,
+  marketingStudio: marketingStudioImg,
+  productShowcase: productShowcaseImg,
 };
 
 export const CATEGORY_LABELS: Record<ProductCategory, string> = {
