@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   AlertTriangle,
   Briefcase,
+  CalendarDays,
   Check,
   Landmark,
   ListOrdered,
@@ -16,6 +17,7 @@ import {
   calculateCompanyValuation,
   getCashDiagnosis,
   getDailyFixedCosts,
+  getMonthlyPayroll,
 } from '../engine/simulation';
 import {
   CashTransaction,
@@ -24,7 +26,12 @@ import {
   LoanOfferDef,
   StaffRoleDef,
 } from '../types/game';
-import { formatCurrency, formatNumber } from '../utils/format';
+import {
+  PAYROLL_DAY_OF_MONTH,
+  formatCurrency,
+  formatNumber,
+  getCalendarDate,
+} from '../utils/format';
 
 interface ManagementPanelProps {
   state: GameState;
@@ -57,6 +64,10 @@ export function ManagementPanel({
   >('todos');
 
   const fixedCosts = getDailyFixedCosts(state);
+  const payroll = getMonthlyPayroll(state);
+  const calendar = getCalendarDate(state.day);
+  const nextPayrollCal = getCalendarDate(calendar.nextPayrollSimDay);
+  const monthEndCal = getCalendarDate(calendar.monthEndSimDay);
   const diagnosis = getCashDiagnosis(state);
   const ledger = state.cashLedger ?? [];
   const filteredLedger = ledger.filter((tx) => {
@@ -72,7 +83,9 @@ export function ManagementPanel({
   const monthTaxEstimate = Math.round(
     Math.max(0, state.monthProfitAccumulator ?? 0) * CORPORATE_TAX_RATE
   );
-  const daysToTaxClose = 30 - (state.day % 30);
+  const daysToTaxClose = calendar.daysUntilMonthEnd;
+  const accruedPayroll = state.accruedPayroll ?? 0;
+  const payrollHistory = state.payrollHistory ?? [];
 
   const last30 = state.financialHistory.slice(-30);
   const sumRevenue30 = last30.reduce((s, r) => s + r.revenue, 0);
@@ -160,7 +173,7 @@ export function ManagementPanel({
             <table className="w-full text-xs text-left">
               <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-slate-500">
                 <tr>
-                  <th className="py-2.5 px-6 font-medium">Dia</th>
+                  <th className="py-2.5 px-6 font-medium">Data</th>
                   <th className="py-2.5 px-3 font-medium">Tipo</th>
                   <th className="py-2.5 px-3 font-medium">Descrição</th>
                   <th className="py-2.5 px-3 font-medium text-right">Valor</th>
@@ -168,10 +181,15 @@ export function ManagementPanel({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredLedger.slice(0, 40).map((tx) => (
+                {filteredLedger.slice(0, 40).map((tx) => {
+                  const txCal = getCalendarDate(tx.day);
+                  return (
                   <tr key={tx.id} className="hover:bg-slate-50/70">
-                    <td className="py-2.5 px-6 font-mono tabular-nums text-slate-500 whitespace-nowrap">
-                      Dia {tx.day}
+                    <td
+                      className="py-2.5 px-6 font-mono tabular-nums text-slate-500 whitespace-nowrap"
+                      title={txCal.fullDateLabel}
+                    >
+                      {txCal.shortDateLabel} {txCal.year}
                     </td>
                     <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
                       {TX_CATEGORY_LABELS[tx.category]}
@@ -196,7 +214,8 @@ export function ManagementPanel({
                       {formatCurrency(tx.balanceAfter, 2)}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -229,13 +248,17 @@ export function ManagementPanel({
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <span className="text-xs font-medium text-slate-500">Imposto IRC Estimado (Mês)</span>
+          <span className="text-xs font-medium text-slate-500">Imposto IRC Estimado ({calendar.monthName})</span>
           <div className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
             {formatCurrency(monthTaxEstimate)}
           </div>
           <p className="text-xs text-slate-500 mt-1.5">
-            Taxa 18% s/ lucro · Fecho em {daysToTaxClose}{' '}
-            {daysToTaxClose === 1 ? 'dia' : 'dias'}
+            Taxa 18% s/ lucro ·{' '}
+            {daysToTaxClose === 0
+              ? `Fecha hoje (${monthEndCal.shortDateLabel})`
+              : `Fecha em ${monthEndCal.shortDateLabel} (${daysToTaxClose} ${
+                  daysToTaxClose === 1 ? 'dia' : 'dias'
+                })`}
           </p>
         </div>
 
@@ -250,6 +273,123 @@ export function ManagementPanel({
         </div>
       </div>
 
+      {/* Monthly Payroll Sheet (Calendário Real — Dia 28) */}
+      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="px-6 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-base font-semibold text-slate-900 flex items-center gap-2">
+              <CalendarDays className="w-4 h-4 text-blue-700" />
+              Folha de Pagamentos Mensal (Dia {PAYROLL_DAY_OF_MONTH} de cada mês)
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Os salários acumulam diariamente conforme o calendário real e são debitados automaticamente no dia {PAYROLL_DAY_OF_MONTH}
+            </p>
+          </div>
+          <span className="text-xs font-mono tabular-nums font-semibold text-emerald-700 whitespace-nowrap">
+            Próximo pagamento: {nextPayrollCal.compactDateLabel} {nextPayrollCal.year}
+            {calendar.daysUntilPayroll === 0
+              ? ' (Hoje)'
+              : ` · ${calendar.daysUntilPayroll} ${
+                  calendar.daysUntilPayroll === 1 ? 'dia' : 'dias'
+                }`}
+          </span>
+        </div>
+
+        <div className="p-6 space-y-5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="bg-slate-50 border border-slate-200/70 rounded-lg p-4">
+              <span className="text-xs text-slate-500 block">Folha Mensal Atual</span>
+              <span className="text-xl font-bold font-mono tabular-nums text-slate-900 block mt-1">
+                {formatCurrency(payroll.totalMonthly)}
+                <span className="text-xs font-sans font-normal text-slate-500"> / mês</span>
+              </span>
+              <span className="text-[11px] text-slate-500 mt-1 block">
+                {payroll.staffCount}{' '}
+                {payroll.staffCount === 1 ? 'colaborador ativo' : 'colaboradores ativos'}
+              </span>
+            </div>
+
+            <div className="bg-slate-50 border border-slate-200/70 rounded-lg p-4">
+              <span className="text-xs text-slate-500 block">Acumulado a Pagar (Mês Atual)</span>
+              <span className="text-xl font-bold font-mono tabular-nums text-blue-700 block mt-1">
+                {formatCurrency(accruedPayroll, 2)}
+              </span>
+              <span className="text-[11px] text-slate-500 mt-1 block font-mono tabular-nums">
+                +{formatCurrency(fixedCosts.dailyPayrollAccrual, 2)}/dia até {nextPayrollCal.shortDateLabel}
+              </span>
+            </div>
+
+            <div className="bg-slate-50 border border-slate-200/70 rounded-lg p-4">
+              <span className="text-xs text-slate-500 block">Total Pago em Salários</span>
+              <span className="text-xl font-bold font-mono tabular-nums text-slate-900 block mt-1">
+                {formatCurrency(
+                  payrollHistory.reduce((s, p) => s + p.totalPaid, 0),
+                  2
+                )}
+              </span>
+              <span className="text-[11px] text-slate-500 mt-1 block">
+                {payrollHistory.length}{' '}
+                {payrollHistory.length === 1 ? 'folha processada' : 'folhas processadas'}
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 pt-2 border-t border-slate-100">
+            <div>
+              <h4 className="text-xs font-semibold text-slate-700 mb-2.5">
+                Mapa de Salários por Departamento
+              </h4>
+              {payroll.breakdown.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  Ainda não contrataste equipa. Contrata abaixo para acelerar a expedição, marketing,
+                  compras e apoio ao cliente.
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-100 text-xs">
+                  {payroll.breakdown.map((item) => (
+                    <div key={item.roleId} className="py-2 flex items-center justify-between gap-2">
+                      <span className="text-slate-700">
+                        {item.roleName}{' '}
+                        <span className="text-slate-400 font-mono">Nv.{item.level}</span>
+                      </span>
+                      <span className="font-mono tabular-nums font-semibold text-slate-900">
+                        {formatCurrency(item.amount)}/mês
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div>
+              <h4 className="text-xs font-semibold text-slate-700 mb-2.5">
+                Histórico de Folhas Processadas
+              </h4>
+              {payrollHistory.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  A primeira folha de pagamentos será processada automaticamente no dia{' '}
+                  {PAYROLL_DAY_OF_MONTH} de {nextPayrollCal.monthName} (assim que tiveres equipa).
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-100 text-xs max-h-40 overflow-y-auto">
+                  {payrollHistory.slice(0, 6).map((rec) => (
+                    <div key={rec.id} className="py-2 flex items-center justify-between gap-2">
+                      <span className="text-slate-700">
+                        <strong className="font-medium text-slate-900">{rec.monthLabel}</strong> ·{' '}
+                        {rec.dateLabel} ({rec.staffCount} colab.)
+                      </span>
+                      <span className="font-mono tabular-nums font-semibold text-rose-700">
+                        -{formatCurrency(rec.totalPaid, 2)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </section>
+
       {/* Staff Hiring Grid */}
       <section className="space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
@@ -259,11 +399,11 @@ export function ManagementPanel({
               Equipa & Departamentos
             </h3>
             <p className="text-xs text-slate-500">
-              Cada contratação melhora permanentemente a eficiência da operação
+              Cada contratação melhora permanentemente a eficiência da operação (pago dia {PAYROLL_DAY_OF_MONTH})
             </p>
           </div>
           <span className="text-xs font-mono tabular-nums text-slate-600">
-            Folha salarial atual: {formatCurrency(fixedCosts.salaries)}/dia
+            Folha mensal: {formatCurrency(payroll.totalMonthly)}/mês
           </span>
         </div>
 
@@ -310,7 +450,7 @@ export function ManagementPanel({
                       {role.effectPerLevelLabel}
                     </span>
                     <span className="text-slate-500 font-mono tabular-nums">
-                      +{formatCurrency(role.dailySalaryPerLevel)}/dia salário
+                      +{formatCurrency(role.dailySalaryPerLevel * 30)}/mês salário
                     </span>
                   </div>
 
@@ -507,20 +647,26 @@ export function ManagementPanel({
                 Últimos Fechos Fiscais (IRC 18%)
               </h4>
               <div className="space-y-1.5 text-xs">
-                {state.taxHistory.slice(0, 4).map((t) => (
-                  <div key={t.dayPaid} className="flex items-center justify-between text-slate-600">
-                    <span>
-                      Mês {t.monthNumber} (Dia {t.dayPaid}) · Lucro tributável:{' '}
-                      {formatCurrency(t.taxableProfit)}
-                    </span>
-                    <span className="font-mono tabular-nums text-slate-900">
-                      IRC {formatCurrency(t.taxPaid)}
-                      {t.investorDividends > 0
-                        ? ` · Div. ${formatCurrency(t.investorDividends)}`
-                        : ''}
-                    </span>
-                  </div>
-                ))}
+                {state.taxHistory.slice(0, 4).map((t) => {
+                  const taxCal = getCalendarDate(t.dayPaid);
+                  return (
+                    <div
+                      key={t.dayPaid}
+                      className="flex items-center justify-between text-slate-600"
+                    >
+                      <span>
+                        {t.monthLabel ?? `Mês ${t.monthNumber}`} ({taxCal.shortDateLabel}) · Lucro
+                        tributável: {formatCurrency(t.taxableProfit)}
+                      </span>
+                      <span className="font-mono tabular-nums text-slate-900">
+                        IRC {formatCurrency(t.taxPaid)}
+                        {t.investorDividends > 0
+                          ? ` · Div. ${formatCurrency(t.investorDividends)}`
+                          : ''}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -564,9 +710,11 @@ export function ManagementPanel({
               </span>
             </div>
             <div className="py-2 flex justify-between">
-              <span className="text-slate-600">Salários da Equipa</span>
-              <span className="font-mono tabular-nums text-slate-900">
-                {formatCurrency(fixedCosts.salaries)}
+              <span className="text-slate-600">Salários da Equipa (Dia {PAYROLL_DAY_OF_MONTH})</span>
+              <span className="font-mono tabular-nums text-slate-500">
+                {fixedCosts.monthlyPayroll > 0
+                  ? `${formatCurrency(fixedCosts.monthlyPayroll)}/mês`
+                  : '0 €'}
               </span>
             </div>
             {fixedCosts.overtimeCost > 0 && (

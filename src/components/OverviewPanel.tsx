@@ -136,7 +136,7 @@ export function OverviewPanel({
               </div>
               <p className="text-xs text-slate-600 mt-0.5">
                 {state.activeEvent
-                  ? `${state.activeEvent.description} (Termina no Dia ${state.activeEvent.endDay})`
+                  ? `${state.activeEvent.description} (Termina em ${getCalendarDate(state.activeEvent.endDay).shortDateLabel})`
                   : 'A procura geral dos consumidores está elevada durante este período do ano.'}
               </p>
             </div>
@@ -170,7 +170,7 @@ export function OverviewPanel({
           <p className="text-xs text-slate-500 mt-2">
             {lastRecord ? (
               <>
-                Dia {lastRecord.day}:{' '}
+                {getCalendarDate(lastRecord.day).shortDateLabel}:{' '}
                 <span className="font-mono tabular-nums text-slate-700">
                   {formatCurrency(lastRecord.revenue, 2)}
                 </span>
@@ -255,7 +255,8 @@ export function OverviewPanel({
             </div>
             {activePoint ? (
               <div className="text-xs font-mono tabular-nums text-slate-700">
-                Dia {activePoint.day} · Rec. {formatCurrency(activePoint.revenue)} · Lucro{' '}
+                {getCalendarDate(activePoint.day).compactDateLabel} · Rec.{' '}
+                {formatCurrency(activePoint.revenue)} · Lucro{' '}
                 <span
                   className={
                     activePoint.netProfit >= 0
@@ -268,7 +269,9 @@ export function OverviewPanel({
                 </span>
               </div>
             ) : (
-              <span className="text-xs text-slate-400">Aguardando o Dia 2...</span>
+              <span className="text-xs text-slate-400">
+                Aguardando fecho de {calendar.shortDateLabel}...
+              </span>
             )}
           </div>
 
@@ -313,7 +316,7 @@ export function OverviewPanel({
                       />
                     </div>
                     <span className="text-[10px] font-mono tabular-nums text-slate-400">
-                      {d.day}
+                      {getCalendarDate(d.day).dayOfMonth}
                     </span>
                   </div>
                 );
@@ -470,7 +473,7 @@ export function OverviewPanel({
                       <td className="py-2.5 px-6">
                         <span className="font-medium text-slate-900">{ord.customerName}</span>
                         <span className="text-slate-500 block font-mono tabular-nums">
-                          {ord.city} · Dia {ord.day}
+                          {ord.city} · {getCalendarDate(ord.day).shortDateLabel}
                           {ord.timeLabel ? ` às ${ord.timeLabel}` : ''}
                         </span>
                       </td>
@@ -514,7 +517,7 @@ export function OverviewPanel({
                 </div>
                 <p className="text-xs text-slate-600 leading-relaxed">"{rev.comment}"</p>
                 <p className="text-[11px] text-slate-400">
-                  {rev.productName} · Dia {rev.day}
+                  {rev.productName} · {getCalendarDate(rev.day).shortDateLabel}
                 </p>
               </div>
             ))}

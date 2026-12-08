@@ -29,17 +29,39 @@ export function formatHour(hour: number): string {
   return `${String(Math.max(0, Math.min(23, Math.floor(hour)))).padStart(2, '0')}:00`;
 }
 
+export const CALENDAR_START_YEAR = 2026;
+export const CALENDAR_START_UTC = Date.UTC(CALENDAR_START_YEAR, 0, 1);
+export const PAYROLL_DAY_OF_MONTH = 28;
+const MS_PER_DAY = 86_400_000;
+
 export interface SimCalendarDate {
+  simDay: number;
   dayOfMonth: number;
-  monthIndex: number;
+  daysInMonth: number;
+  monthIndex: number; // 0..11
   monthName: string;
+  shortMonthName: string;
   year: number;
+  weekdayIndex: number; // 0=Dom .. 6=Sáb
+  weekdayName: string;
+  weekdayShort: string;
+  isWeekend: boolean;
+  isPayrollDay: boolean;
+  isLastDayOfMonth: boolean;
+  daysUntilPayroll: number;
+  nextPayrollSimDay: number;
+  daysUntilMonthEnd: number;
+  monthEndSimDay: number;
+  shortDateLabel: string; // ex: "1 Jan"
+  compactDateLabel: string; // ex: "Qui, 1 Jan"
+  fullDateLabel: string; // ex: "Quinta-feira, 1 de Janeiro de 2026"
+  isoDate: string; // ex: "2026-01-01"
   season: 'Inverno' | 'Primavera' | 'Verão' | 'Outono';
   seasonDemandMultiplier: number;
   specialPeriod: string | null;
 }
 
-const MONTHS = [
+export const MONTHS = [
   'Janeiro',
   'Fevereiro',
   'Março',
@@ -54,16 +76,58 @@ const MONTHS = [
   'Dezembro',
 ];
 
-export function getCalendarDate(simDay: number): SimCalendarDate {
-  const zeroIdx = Math.max(0, simDay - 1);
-  const year = 2026 + Math.floor(zeroIdx / 360);
-  const dayOfYear = zeroIdx % 360;
-  const monthIndex = Math.floor(dayOfYear / 30);
-  const dayOfMonth = (dayOfYear % 30) + 1;
-  const monthName = MONTHS[monthIndex] ?? 'Janeiro';
+export const MONTHS_SHORT = [
+  'Jan',
+  'Fev',
+  'Mar',
+  'Abr',
+  'Mai',
+  'Jun',
+  'Jul',
+  'Ago',
+  'Set',
+  'Out',
+  'Nov',
+  'Dez',
+];
 
+const WEEKDAYS_FULL = [
+  'Domingo',
+  'Segunda-feira',
+  'Terça-feira',
+  'Quarta-feira',
+  'Quinta-feira',
+  'Sexta-feira',
+  'Sábado',
+];
+
+const WEEKDAYS_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+
+export const CALENDAR_WEEKDAY_HEADERS = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
+
+function getDaysInGregorianMonth(year: number, monthIndex: number): number {
+  return new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate();
+}
+
+function getBlackFridayDay(year: number): number {
+  // 4th Friday of November (monthIndex 10)
+  const nov1Weekday = new Date(Date.UTC(year, 10, 1)).getUTCDay(); // 0=Sun..6=Sat
+  const firstFriday = 1 + ((5 - nov1Weekday + 7) % 7);
+  return firstFriday + 21;
+}
+
+function getSeasonAndSpecialPeriod(
+  year: number,
+  monthIndex: number,
+  dayOfMonth: number
+): {
+  season: SimCalendarDate['season'];
+  seasonDemandMultiplier: number;
+  specialPeriod: string | null;
+} {
   let season: SimCalendarDate['season'] = 'Inverno';
-  let seasonDemandMultiplier = 1.0;
+  let seasonDemandMultiplier = 1.02;
+
   if (monthIndex >= 2 && monthIndex <= 4) {
     season = 'Primavera';
     seasonDemandMultiplier = 1.05;
@@ -73,13 +137,11 @@ export function getCalendarDate(simDay: number): SimCalendarDate {
   } else if (monthIndex >= 8 && monthIndex <= 10) {
     season = 'Outono';
     seasonDemandMultiplier = 1.08;
-  } else {
-    season = 'Inverno';
-    seasonDemandMultiplier = 1.02;
   }
 
   let specialPeriod: string | null = null;
-  if (monthIndex === 10 && dayOfMonth >= 22 && dayOfMonth <= 29) {
+  const blackFriday = getBlackFridayDay(year);
+  if (monthIndex === 10 && dayOfMonth >= blackFriday - 4 && dayOfMonth <= blackFriday + 2) {
     specialPeriod = 'Black Friday';
     seasonDemandMultiplier = 1.55;
   } else if (monthIndex === 11 && dayOfMonth >= 10 && dayOfMonth <= 24) {
@@ -93,14 +155,126 @@ export function getCalendarDate(simDay: number): SimCalendarDate {
     seasonDemandMultiplier = 1.24;
   }
 
+  return { season, seasonDemandMultiplier, specialPeriod };
+}
+
+export function getCalendarDate(simDay: number): SimCalendarDate {
+  const safeDay = Math.max(1, Math.floor(simDay));
+  const dateObj = new Date(CALENDAR_START_UTC + (safeDay - 1) * MS_PER_DAY);
+  const year = dateObj.getUTCFullYear();
+  const monthIndex = dateObj.getUTCMonth();
+  const dayOfMonth = dateObj.getUTCDate();
+  const weekdayIndex = dateObj.getUTCDay();
+  const daysInMonth = getDaysInGregorianMonth(year, monthIndex);
+
+  const monthName = MONTHS[monthIndex] ?? 'Janeiro';
+  const shortMonthName = MONTHS_SHORT[monthIndex] ?? 'Jan';
+  const weekdayName = WEEKDAYS_FULL[weekdayIndex] ?? 'Segunda-feira';
+  const weekdayShort = WEEKDAYS_SHORT[weekdayIndex] ?? 'Seg';
+  const isWeekend = weekdayIndex === 0 || weekdayIndex === 6;
+  const isPayrollDay = dayOfMonth === PAYROLL_DAY_OF_MONTH;
+  const isLastDayOfMonth = dayOfMonth === daysInMonth;
+
+  const daysUntilPayroll =
+    dayOfMonth <= PAYROLL_DAY_OF_MONTH
+      ? PAYROLL_DAY_OF_MONTH - dayOfMonth
+      : daysInMonth - dayOfMonth + PAYROLL_DAY_OF_MONTH;
+  const nextPayrollSimDay = safeDay + daysUntilPayroll;
+
+  const daysUntilMonthEnd = daysInMonth - dayOfMonth;
+  const monthEndSimDay = safeDay + daysUntilMonthEnd;
+
+  const shortDateLabel = `${dayOfMonth} ${shortMonthName}`;
+  const compactDateLabel = `${weekdayShort}, ${dayOfMonth} ${shortMonthName}`;
+  const fullDateLabel = `${weekdayName}, ${dayOfMonth} de ${monthName} de ${year}`;
+  const isoDate = `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(dayOfMonth).padStart(2, '0')}`;
+
+  const { season, seasonDemandMultiplier, specialPeriod } = getSeasonAndSpecialPeriod(
+    year,
+    monthIndex,
+    dayOfMonth
+  );
+
   return {
+    simDay: safeDay,
     dayOfMonth,
+    daysInMonth,
     monthIndex,
     monthName,
+    shortMonthName,
     year,
+    weekdayIndex,
+    weekdayName,
+    weekdayShort,
+    isWeekend,
+    isPayrollDay,
+    isLastDayOfMonth,
+    daysUntilPayroll,
+    nextPayrollSimDay,
+    daysUntilMonthEnd,
+    monthEndSimDay,
+    shortDateLabel,
+    compactDateLabel,
+    fullDateLabel,
+    isoDate,
     season,
     seasonDemandMultiplier,
     specialPeriod,
+  };
+}
+
+export interface CalendarGridCell {
+  dayOfMonth: number;
+  simDay: number;
+  isWeekend: boolean;
+  isPayrollDay: boolean;
+  isLastDayOfMonth: boolean;
+  specialPeriod: string | null;
+}
+
+export function getMonthCalendarGrid(
+  year: number,
+  monthIndex: number
+): {
+  year: number;
+  monthIndex: number;
+  monthName: string;
+  shortMonthName: string;
+  daysInMonth: number;
+  cells: (CalendarGridCell | null)[];
+} {
+  const daysInMonth = getDaysInGregorianMonth(year, monthIndex);
+  const firstWeekdaySun0 = new Date(Date.UTC(year, monthIndex, 1)).getUTCDay();
+  const leadingEmpty = (firstWeekdaySun0 + 6) % 7; // Monday = 0 .. Sunday = 6
+
+  const cells: (CalendarGridCell | null)[] = Array.from({ length: leadingEmpty }, () => null);
+
+  for (let d = 1; d <= daysInMonth; d++) {
+    const utc = Date.UTC(year, monthIndex, d);
+    const simDay = Math.round((utc - CALENDAR_START_UTC) / MS_PER_DAY) + 1;
+    const weekday = new Date(utc).getUTCDay();
+    const { specialPeriod } = getSeasonAndSpecialPeriod(year, monthIndex, d);
+    cells.push({
+      dayOfMonth: d,
+      simDay,
+      isWeekend: weekday === 0 || weekday === 6,
+      isPayrollDay: d === PAYROLL_DAY_OF_MONTH,
+      isLastDayOfMonth: d === daysInMonth,
+      specialPeriod,
+    });
+  }
+
+  while (cells.length % 7 !== 0) {
+    cells.push(null);
+  }
+
+  return {
+    year,
+    monthIndex,
+    monthName: MONTHS[monthIndex] ?? 'Janeiro',
+    shortMonthName: MONTHS_SHORT[monthIndex] ?? 'Jan',
+    daysInMonth,
+    cells,
   };
 }
 

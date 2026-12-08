@@ -284,10 +284,28 @@ export interface CompletedInvestorRound {
 
 export interface TaxRecord {
   monthNumber: number;
+  monthLabel?: string;
   dayPaid: number;
   taxableProfit: number;
   taxPaid: number;
   investorDividends: number;
+}
+
+export interface PayrollBreakdownItem {
+  roleId: StaffRoleDef['id'];
+  roleName: string;
+  level: number;
+  amount: number;
+}
+
+export interface PayrollRecord {
+  id: string;
+  monthLabel: string;
+  dayPaid: number;
+  dateLabel: string;
+  totalPaid: number;
+  staffCount: number;
+  breakdown: PayrollBreakdownItem[];
 }
 
 export interface StaffRoleDef {
@@ -487,6 +505,8 @@ export interface GameState {
   completedInvestorRounds: CompletedInvestorRound[];
   monthProfitAccumulator: number;
   taxHistory: TaxRecord[];
+  accruedPayroll: number;
+  payrollHistory: PayrollRecord[];
   staffLevels: Record<'armazem' | 'marketing' | 'compras' | 'suporte', number>;
   activeEvent: ActiveMarketEvent | null;
   loans: ActiveLoan[];

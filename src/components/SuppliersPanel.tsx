@@ -25,7 +25,7 @@ import {
   getWarehouseCapacity,
 } from '../engine/simulation';
 import { GameState, ProductCategory, ProductDef } from '../types/game';
-import { formatClockTime, formatCurrency, formatNumber } from '../utils/format';
+import { formatClockTime, formatCurrency, formatNumber, getCalendarDate } from '../utils/format';
 import { ProductIcon } from './ProductIcon';
 import { SafeImage } from './SafeImage';
 
@@ -982,12 +982,13 @@ export function SuppliersPanel({
                 {state.shipments.map((ship) => {
                   const prod = allProducts.find((p) => p.id === ship.productId);
                   const daysRemaining = Math.max(0, ship.arrivalDay - state.day);
+                  const arrCal = getCalendarDate(ship.arrivalDay);
                   const arrivalLabel =
                     ship.arrivalDay === state.day && ship.arrivalMinute !== undefined
                       ? `Hoje às ${formatClockTime(ship.arrivalMinute)}`
                       : ship.arrivalMinute !== undefined
-                        ? `Dia ${ship.arrivalDay} às ${formatClockTime(ship.arrivalMinute)}`
-                        : `Dia ${ship.arrivalDay} (${Math.max(1, daysRemaining)} ${
+                        ? `${arrCal.shortDateLabel} às ${formatClockTime(ship.arrivalMinute)}`
+                        : `${arrCal.shortDateLabel} (${Math.max(1, daysRemaining)} ${
                             Math.max(1, daysRemaining) === 1 ? 'dia' : 'dias'
                           })`;
                   return (

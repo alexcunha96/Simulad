@@ -1,23 +1,21 @@
 import { ChangeEvent, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Award,
-  Download,
   FastForward,
+  Home,
   LayoutDashboard,
   Megaphone,
   Menu,
   Package,
   Pause,
   Play,
-  RotateCcw,
+  Save,
+  Settings,
   ShoppingCart,
   SkipForward,
   Store,
   Swords,
-  Upload,
   Users,
-  Volume2,
-  VolumeX,
   X,
 } from 'lucide-react';
 import { AchievementsPanel } from './components/AchievementsPanel';
@@ -26,6 +24,17 @@ import { ManagementPanel } from './components/ManagementPanel';
 import { MarketPanel } from './components/MarketPanel';
 import { MarketingPanel } from './components/MarketingPanel';
 import { OverviewPanel } from './components/OverviewPanel';
+import {
+  SaveManagerModal,
+  SaveSlotEntry,
+  decodeSaveCode,
+} from './components/SaveManagerModal';
+import {
+  DEFAULT_USER_SETTINGS,
+  SettingsModal,
+  UserSettings,
+} from './components/SettingsModal';
+import { StartMenuScreen } from './components/StartMenuScreen';
 import { StorePanel } from './components/StorePanel';
 import { PrivateLabelDraft, SuppliersPanel } from './components/SuppliersPanel';
 import { WarehousePanel } from './components/WarehousePanel';
@@ -40,6 +49,7 @@ import {
 } from './data/gameData';
 import {
   DEFAULT_WORK_SCHEDULE,
+  SAVE_SLOTS_STORAGE_KEY,
   SAVE_STORAGE_KEY,
   advanceSimulationDay,
   createCashTx,
@@ -71,52 +81,76 @@ import {
   StoreBrandConfig,
   WorkSchedule,
 } from './types/game';
-import { formatClockTime, formatCurrency, formatHour, playSound } from './utils/format';
+import {
+  formatClockTime,
+  formatCurrency,
+  formatHour,
+  getCalendarDate,
+  playSound,
+} from './utils/format';
+
+function hydrateGameState(parsed: Partial<GameState>): GameState {
+  const base = createInitialGameState();
+  if (!parsed || typeof parsed.day !== 'number' || typeof parsed.cash !== 'number') {
+    return base;
+  }
+  return {
+    ...base,
+    ...parsed,
+    storeConfig: { ...base.storeConfig, ...(parsed.storeConfig ?? {}) },
+    inventory: { ...base.inventory, ...(parsed.inventory ?? {}) },
+    marketPriceFactors: { ...base.marketPriceFactors, ...(parsed.marketPriceFactors ?? {}) },
+    staffLevels: { ...base.staffLevels, ...(parsed.staffLevels ?? {}) },
+    stats: { ...base.stats, ...(parsed.stats ?? {}) },
+    customProducts: parsed.customProducts ?? base.customProducts,
+    supplierLogisticsLevel:
+      typeof parsed.supplierLogisticsLevel === 'number'
+        ? parsed.supplierLogisticsLevel
+        : base.supplierLogisticsLevel,
+    unlockedCarriers: parsed.unlockedCarriers ?? base.unlockedCarriers,
+    unlockedMarkets: parsed.unlockedMarkets ?? base.unlockedMarkets,
+    coupons: parsed.coupons ?? base.coupons,
+    competitors: parsed.competitors ?? base.competitors,
+    dilemmaHistory: parsed.dilemmaHistory ?? base.dilemmaHistory,
+    completedInvestorRounds: parsed.completedInvestorRounds ?? base.completedInvestorRounds,
+    taxHistory: parsed.taxHistory ?? base.taxHistory,
+    accruedPayroll:
+      typeof parsed.accruedPayroll === 'number' ? parsed.accruedPayroll : base.accruedPayroll,
+    payrollHistory: parsed.payrollHistory ?? base.payrollHistory,
+    cashLedger: parsed.cashLedger ?? base.cashLedger,
+    workSchedule: parsed.workSchedule
+      ? { ...DEFAULT_WORK_SCHEDULE, ...parsed.workSchedule }
+      : base.workSchedule,
+    currentMinuteOfDay:
+      typeof parsed.currentMinuteOfDay === 'number'
+        ? parsed.currentMinuteOfDay
+        : (parsed.workSchedule?.openHour ?? DEFAULT_WORK_SCHEDULE.openHour) * 60,
+    todayProgress:
+      parsed.todayProgress && parsed.todayProgress.day === parsed.day
+        ? parsed.todayProgress
+        : createEmptyTodayProgress(parsed.day),
+  };
+}
 
 function loadSavedState(): GameState {
   try {
     const raw = localStorage.getItem(SAVE_STORAGE_KEY);
     if (!raw) return createInitialGameState();
     const parsed = JSON.parse(raw) as Partial<GameState>;
-    const base = createInitialGameState();
-    if (!parsed || typeof parsed.day !== 'number' || typeof parsed.cash !== 'number') {
-      return base;
-    }
-    return {
-      ...base,
-      ...parsed,
-      storeConfig: { ...base.storeConfig, ...(parsed.storeConfig ?? {}) },
-      inventory: { ...base.inventory, ...(parsed.inventory ?? {}) },
-      marketPriceFactors: { ...base.marketPriceFactors, ...(parsed.marketPriceFactors ?? {}) },
-      staffLevels: { ...base.staffLevels, ...(parsed.staffLevels ?? {}) },
-      stats: { ...base.stats, ...(parsed.stats ?? {}) },
-      customProducts: parsed.customProducts ?? base.customProducts,
-      supplierLogisticsLevel:
-        typeof parsed.supplierLogisticsLevel === 'number'
-          ? parsed.supplierLogisticsLevel
-          : base.supplierLogisticsLevel,
-      unlockedCarriers: parsed.unlockedCarriers ?? base.unlockedCarriers,
-      unlockedMarkets: parsed.unlockedMarkets ?? base.unlockedMarkets,
-      coupons: parsed.coupons ?? base.coupons,
-      competitors: parsed.competitors ?? base.competitors,
-      dilemmaHistory: parsed.dilemmaHistory ?? base.dilemmaHistory,
-      completedInvestorRounds: parsed.completedInvestorRounds ?? base.completedInvestorRounds,
-      taxHistory: parsed.taxHistory ?? base.taxHistory,
-      cashLedger: parsed.cashLedger ?? base.cashLedger,
-      workSchedule: parsed.workSchedule
-        ? { ...DEFAULT_WORK_SCHEDULE, ...parsed.workSchedule }
-        : base.workSchedule,
-      currentMinuteOfDay:
-        typeof parsed.currentMinuteOfDay === 'number'
-          ? parsed.currentMinuteOfDay
-          : (parsed.workSchedule?.openHour ?? DEFAULT_WORK_SCHEDULE.openHour) * 60,
-      todayProgress:
-        parsed.todayProgress && parsed.todayProgress.day === parsed.day
-          ? parsed.todayProgress
-          : createEmptyTodayProgress(parsed.day),
-    };
+    return hydrateGameState(parsed);
   } catch {
     return createInitialGameState();
+  }
+}
+
+function loadSaveSlots(): Record<number, SaveSlotEntry | undefined> {
+  try {
+    const raw = localStorage.getItem(SAVE_SLOTS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<number, SaveSlotEntry | undefined>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
   }
 }
 
@@ -131,16 +165,66 @@ const NAV_ITEMS: { id: NavSection; label: string; icon: typeof LayoutDashboard }
   { id: 'conquistas', label: 'Conquistas', icon: Award },
 ];
 
+const USER_SETTINGS_STORAGE_KEY = 'mercato_user_settings_v1';
+
+function loadUserSettings(): UserSettings {
+  try {
+    const raw = localStorage.getItem(USER_SETTINGS_STORAGE_KEY);
+    if (!raw) return DEFAULT_USER_SETTINGS;
+    const parsed = JSON.parse(raw) as Partial<UserSettings>;
+    const defaultClockSpeed =
+      parsed.defaultClockSpeed === 1 ||
+      parsed.defaultClockSpeed === 2 ||
+      parsed.defaultClockSpeed === 4
+        ? parsed.defaultClockSpeed
+        : DEFAULT_USER_SETTINGS.defaultClockSpeed;
+    return {
+      defaultClockSpeed,
+      liveSaleToasts:
+        typeof parsed.liveSaleToasts === 'boolean'
+          ? parsed.liveSaleToasts
+          : DEFAULT_USER_SETTINGS.liveSaleToasts,
+    };
+  } catch {
+    return DEFAULT_USER_SETTINGS;
+  }
+}
+
+function hasStoredGameSave(): boolean {
+  try {
+    return Boolean(localStorage.getItem(SAVE_STORAGE_KEY));
+  } catch {
+    return false;
+  }
+}
+
+function makeStoreDomain(name: string): string {
+  const slug = name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '')
+    .slice(0, 22);
+  return `${slug || 'minhaloja'}.pt`;
+}
+
 export default function App() {
   const [state, setState] = useState<GameState>(() => loadSavedState());
+  const [hasSavedSession, setHasSavedSession] = useState<boolean>(() => hasStoredGameSave());
+  const [showStartMenu, setShowStartMenu] = useState<boolean>(true);
+  const [userSettings, setUserSettings] = useState<UserSettings>(() => loadUserSettings());
   const [activeNav, setActiveNav] = useState<NavSection>('visao_geral');
   const [storeViewMode, setStoreViewMode] = useState<'manage' | 'preview'>('manage');
-  const [speed, setSpeed] = useState<SimulationSpeed>(1);
+  const [speed, setSpeed] = useState<SimulationSpeed>(0);
   const [schedulePopoverOpen, setSchedulePopoverOpen] = useState(false);
+  const [saveModalOpen, setSaveModalOpen] = useState(false);
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+  const [saveSlots, setSaveSlots] = useState<Record<number, SaveSlotEntry | undefined>>(() =>
+    loadSaveSlots()
+  );
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [toasts, setToasts] = useState<NotificationToast[]>([]);
-  const [confirmReset, setConfirmReset] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const lastLiveSaleFeedbackRef = useRef<number>(0);
 
   const pushToasts = useCallback((items: NotificationToast[]) => {
@@ -157,12 +241,66 @@ export default function App() {
   }, [toasts]);
 
   useEffect(() => {
+    if (showStartMenu && !hasSavedSession) return;
     try {
       localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(state));
+      setLastSavedAt(new Date().toISOString());
+      setHasSavedSession(true);
     } catch {
       // Ignore storage quota errors
     }
-  }, [state]);
+  }, [state, showStartMenu, hasSavedSession]);
+
+  const handleUpdateUserSettings = (patch: Partial<UserSettings>) => {
+    setUserSettings((prev) => {
+      const next = { ...prev, ...patch };
+      try {
+        localStorage.setItem(USER_SETTINGS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const handleContinueFromStartMenu = () => {
+    playSound('click', state.soundEnabled);
+    setShowStartMenu(false);
+    setHasSavedSession(true);
+    setSpeed(isShiftOpen(state) ? userSettings.defaultClockSpeed : 0);
+  };
+
+  const handleStartNewGameFromMenu = (storeName: string, slogan: string) => {
+    const fresh = createInitialGameState();
+    fresh.soundEnabled = state.soundEnabled;
+    fresh.storeConfig = {
+      ...fresh.storeConfig,
+      name: storeName,
+      slogan,
+      domain: makeStoreDomain(storeName),
+    };
+    setState(fresh);
+    setHasSavedSession(true);
+    setShowStartMenu(false);
+    setActiveNav('visao_geral');
+    setSpeed(userSettings.defaultClockSpeed);
+    playSound('upgrade', fresh.soundEnabled);
+    pushToasts([
+      {
+        id: `new_game_${Date.now()}`,
+        title: `Bem-vindo à ${storeName}!`,
+        detail: 'A tua loja abriu em 1 de Janeiro de 2026 com 2.200 € de capital inicial.',
+        tone: 'success',
+      },
+    ]);
+  };
+
+  const handleReturnToStartMenu = () => {
+    setSpeed(0);
+    setMobileMenuOpen(false);
+    setSchedulePopoverOpen(false);
+    setShowStartMenu(true);
+  };
 
   const schedule = getWorkSchedule(state);
   const shiftOpen = isShiftOpen(state);
@@ -199,9 +337,9 @@ export default function App() {
       return result.nextState;
     });
     if (wasClosed) {
-      setSpeed(1);
+      setSpeed(userSettings.defaultClockSpeed);
     }
-  }, [state, pushToasts]);
+  }, [state, pushToasts, userSettings.defaultClockSpeed]);
 
   const handleSetClockSpeed = (nextSpeed: SimulationSpeed) => {
     if (nextSpeed > 0 && !shiftOpen) {
@@ -251,7 +389,7 @@ export default function App() {
 
   // In-day clock ticker — advances ONLY within today's working hours, simulating random live purchases, and NEVER auto-advances the day
   useEffect(() => {
-    if (speed === 0) return;
+    if (speed === 0 || showStartMenu) return;
     const stepMinutes = speed === 1 ? 5 : speed === 2 ? 10 : 15;
     const intervalMs = speed === 1 ? 500 : speed === 2 ? 400 : 220;
 
@@ -280,16 +418,18 @@ export default function App() {
             const extraCount = tickResult.newOrders.length - 1;
             queueMicrotask(() => {
               playSound('sale', prev.soundEnabled);
-              pushToasts([
-                {
-                  id: `live_sale_${latest.id}`,
-                  title: `Venda às ${latest.timeLabel ?? formatHour(sch.openHour)} · +${formatCurrency(latest.totalPrice, 2)}`,
-                  detail: `${latest.customerName} (${latest.city}) comprou ${latest.quantity}x ${latest.productName}${
-                    extraCount > 0 ? ` (+${extraCount} ${extraCount === 1 ? 'outra' : 'outras'})` : ''
-                  }`,
-                  tone: 'success',
-                },
-              ]);
+              if (userSettings.liveSaleToasts) {
+                pushToasts([
+                  {
+                    id: `live_sale_${latest.id}`,
+                    title: `Venda às ${latest.timeLabel ?? formatHour(sch.openHour)} · +${formatCurrency(latest.totalPrice, 2)}`,
+                    detail: `${latest.customerName} (${latest.city}) comprou ${latest.quantity}x ${latest.productName}${
+                      extraCount > 0 ? ` (+${extraCount} ${extraCount === 1 ? 'outra' : 'outras'})` : ''
+                    }`,
+                    tone: 'success',
+                  },
+                ]);
+              }
             });
           }
         }
@@ -315,7 +455,7 @@ export default function App() {
     }, intervalMs);
 
     return () => window.clearInterval(id);
-  }, [speed, pushToasts]);
+  }, [speed, showStartMenu, userSettings.liveSaleToasts, pushToasts]);
 
   // Suppliers & Private Label
   const handleUpgradeSupplierLogistics = () => {
@@ -477,12 +617,13 @@ export default function App() {
         },
       ]);
     } else {
+      const arrCal = getCalendarDate(arrivalDay);
       const arrivalDesc =
         arrivalDay === state.day && arrivalMinute !== undefined
           ? `hoje às ${formatClockTime(arrivalMinute)}`
           : arrivalMinute !== undefined
-            ? `no Dia ${arrivalDay} às ${formatClockTime(arrivalMinute)}`
-            : `no Dia ${arrivalDay}`;
+            ? `em ${arrCal.shortDateLabel} às ${formatClockTime(arrivalMinute)}`
+            : `em ${arrCal.compactDateLabel}`;
       pushToasts([
         {
           id: `buy_${Date.now()}`,
@@ -1292,19 +1433,144 @@ export default function App() {
   };
 
   // Save Export / Import / Reset
+  const handleQuickSave = () => {
+    try {
+      localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(state));
+      setLastSavedAt(new Date().toISOString());
+      playSound('upgrade', state.soundEnabled);
+      pushToasts([
+        {
+          id: `qsave_${Date.now()}`,
+          title: 'Jogo guardado!',
+          detail: `${state.storeConfig.name} · ${getCalendarDate(state.day).compactDateLabel} ${getCalendarDate(state.day).year} guardado neste dispositivo.`,
+          tone: 'success',
+        },
+      ]);
+    } catch {
+      pushToasts([
+        {
+          id: `qsave_err_${Date.now()}`,
+          title: 'Não foi possível guardar no navegador',
+          detail: 'Usa a opção "Código & Ficheiro Backup" para copiar o teu progresso.',
+          tone: 'warning',
+        },
+      ]);
+    }
+  };
+
+  const persistSlots = (nextSlots: Record<number, SaveSlotEntry | undefined>) => {
+    setSaveSlots(nextSlots);
+    try {
+      localStorage.setItem(SAVE_SLOTS_STORAGE_KEY, JSON.stringify(nextSlots));
+    } catch {
+      // Ignore quota errors
+    }
+  };
+
+  const handleSaveToSlot = (slotId: number) => {
+    const entry: SaveSlotEntry = {
+      slotId,
+      savedAt: new Date().toISOString(),
+      storeName: state.storeConfig.name,
+      day: state.day,
+      minuteOfDay: state.currentMinuteOfDay ?? 540,
+      companyLevel: state.companyLevel,
+      cash: state.cash,
+      state,
+    };
+    persistSlots({ ...saveSlots, [slotId]: entry });
+    playSound('upgrade', state.soundEnabled);
+    pushToasts([
+      {
+        id: `slot_save_${slotId}_${Date.now()}`,
+        title: `Guardado na Ranhura ${slotId}`,
+        detail: `${entry.storeName} · Dia ${entry.day} (${formatCurrency(entry.cash, 2)}).`,
+        tone: 'success',
+      },
+    ]);
+  };
+
+  const handleLoadFromSlot = (slotId: number) => {
+    const entry = saveSlots[slotId];
+    if (!entry) return;
+    const loaded = hydrateGameState(entry.state);
+    setState(loaded);
+    setHasSavedSession(true);
+    setShowStartMenu(false);
+    setSpeed(isShiftOpen(loaded) ? userSettings.defaultClockSpeed : 0);
+    playSound('click', loaded.soundEnabled);
+    pushToasts([
+      {
+        id: `slot_load_${slotId}_${Date.now()}`,
+        title: `Ranhura ${slotId} carregada`,
+        detail: `${loaded.storeConfig.name} · ${getCalendarDate(loaded.day).compactDateLabel} ${getCalendarDate(loaded.day).year} restaurado.`,
+        tone: 'success',
+      },
+    ]);
+  };
+
+  const handleDeleteSlot = (slotId: number) => {
+    const next = { ...saveSlots };
+    delete next[slotId];
+    persistSlots(next);
+    playSound('click', state.soundEnabled);
+    pushToasts([
+      {
+        id: `slot_del_${slotId}_${Date.now()}`,
+        title: `Ranhura ${slotId} apagada`,
+        detail: 'A ranhura está agora livre para uma nova gravação.',
+        tone: 'info',
+      },
+    ]);
+  };
+
+  const handleImportSaveCode = (rawCode: string): boolean => {
+    try {
+      const parsed = decodeSaveCode(rawCode);
+      if (typeof parsed.day !== 'number' || typeof parsed.cash !== 'number') {
+        throw new Error('Código inválido');
+      }
+      const loaded = hydrateGameState(parsed);
+      setState(loaded);
+      setHasSavedSession(true);
+      setShowStartMenu(false);
+      setSpeed(isShiftOpen(loaded) ? userSettings.defaultClockSpeed : 0);
+      playSound('upgrade', loaded.soundEnabled);
+      pushToasts([
+        {
+          id: `code_imp_${Date.now()}`,
+          title: 'Progresso carregado por código!',
+          detail: `${loaded.storeConfig.name} · ${getCalendarDate(loaded.day).compactDateLabel} ${getCalendarDate(loaded.day).year} restaurado.`,
+          tone: 'success',
+        },
+      ]);
+      return true;
+    } catch {
+      pushToasts([
+        {
+          id: `code_err_${Date.now()}`,
+          title: 'Código de gravação inválido',
+          detail: 'Confirma que colaste o código MERCATO1:... completo sem cortar o início ou fim.',
+          tone: 'warning',
+        },
+      ]);
+      return false;
+    }
+  };
+
   const handleExportSave = () => {
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `mercato-save-dia-${state.day}.json`;
+    a.download = `mercato-save-${getCalendarDate(state.day).isoDate}.json`;
     a.click();
     URL.revokeObjectURL(url);
     pushToasts([
       {
         id: `exp_${Date.now()}`,
         title: 'Progresso exportado',
-        detail: `Ficheiro JSON guardado para o Dia ${state.day}.`,
+        detail: `Ficheiro JSON guardado (${getCalendarDate(state.day).shortDateLabel} ${getCalendarDate(state.day).year}).`,
         tone: 'info',
       },
     ]);
@@ -1320,46 +1586,16 @@ export default function App() {
         if (typeof parsed.day !== 'number' || typeof parsed.cash !== 'number') {
           throw new Error('Formato inválido');
         }
-        const base = createInitialGameState();
-        setState({
-          ...base,
-          ...parsed,
-          storeConfig: { ...base.storeConfig, ...(parsed.storeConfig ?? {}) },
-          inventory: { ...base.inventory, ...(parsed.inventory ?? {}) },
-          marketPriceFactors: { ...base.marketPriceFactors, ...(parsed.marketPriceFactors ?? {}) },
-          staffLevels: { ...base.staffLevels, ...(parsed.staffLevels ?? {}) },
-          stats: { ...base.stats, ...(parsed.stats ?? {}) },
-          customProducts: parsed.customProducts ?? base.customProducts,
-          supplierLogisticsLevel:
-            typeof parsed.supplierLogisticsLevel === 'number'
-              ? parsed.supplierLogisticsLevel
-              : base.supplierLogisticsLevel,
-          unlockedCarriers: parsed.unlockedCarriers ?? base.unlockedCarriers,
-          unlockedMarkets: parsed.unlockedMarkets ?? base.unlockedMarkets,
-          coupons: parsed.coupons ?? base.coupons,
-          competitors: parsed.competitors ?? base.competitors,
-          dilemmaHistory: parsed.dilemmaHistory ?? base.dilemmaHistory,
-          completedInvestorRounds: parsed.completedInvestorRounds ?? base.completedInvestorRounds,
-          taxHistory: parsed.taxHistory ?? base.taxHistory,
-          cashLedger: parsed.cashLedger ?? base.cashLedger,
-          workSchedule: parsed.workSchedule
-            ? { ...DEFAULT_WORK_SCHEDULE, ...parsed.workSchedule }
-            : base.workSchedule,
-          currentMinuteOfDay:
-            typeof parsed.currentMinuteOfDay === 'number'
-              ? parsed.currentMinuteOfDay
-              : (parsed.workSchedule?.openHour ?? DEFAULT_WORK_SCHEDULE.openHour) * 60,
-          todayProgress:
-            parsed.todayProgress && parsed.todayProgress.day === parsed.day
-              ? parsed.todayProgress
-              : createEmptyTodayProgress(parsed.day),
-        });
-        setSpeed(1);
+        const loaded = hydrateGameState(parsed);
+        setState(loaded);
+        setHasSavedSession(true);
+        setShowStartMenu(false);
+        setSpeed(isShiftOpen(loaded) ? userSettings.defaultClockSpeed : 0);
         pushToasts([
           {
             id: `imp_${Date.now()}`,
             title: 'Save importado com sucesso',
-            detail: `Carregado progresso do Dia ${parsed.day}.`,
+            detail: `Carregado progresso de ${getCalendarDate(loaded.day).compactDateLabel} ${getCalendarDate(loaded.day).year}.`,
             tone: 'success',
           },
         ]);
@@ -1378,32 +1614,38 @@ export default function App() {
     e.target.value = '';
   };
 
-  const handleResetGame = () => {
-    if (!confirmReset) {
-      setConfirmReset(true);
-      window.setTimeout(() => setConfirmReset(false), 4000);
-      return;
-    }
-    setSpeed(1);
-    setConfirmReset(false);
+  const handleResetGameImmediate = () => {
     const fresh = createInitialGameState();
+    fresh.soundEnabled = state.soundEnabled;
     setState(fresh);
     localStorage.removeItem(SAVE_STORAGE_KEY);
+    setHasSavedSession(false);
     setActiveNav('visao_geral');
+    setSpeed(showStartMenu ? 0 : userSettings.defaultClockSpeed);
     pushToasts([
       {
         id: `rst_${Date.now()}`,
         title: 'Novo jogo iniciado',
-        detail: 'Começaste uma nova empresa do zero no Dia 1.',
+        detail: 'Começaste uma nova empresa do zero em 1 de Janeiro de 2026.',
         tone: 'info',
       },
     ]);
   };
 
+  const savedSlotsCount = Object.values(saveSlots).filter(Boolean).length;
+  const hasExistingProgress =
+    hasSavedSession ||
+    state.day > 1 ||
+    state.stats.totalOrders > 0 ||
+    state.cash !== 2200 ||
+    state.storeConfig.name !== 'Norte & Linha';
+
   const usedSlots = getUsedWarehouseSlots(state);
   const capacity = getWarehouseCapacity(state);
   const occupancyPct = Math.round((usedSlots / capacity) * 100);
   const activeNavMeta = NAV_ITEMS.find((n) => n.id === activeNav) ?? NAV_ITEMS[0];
+  const todayCal = getCalendarDate(state.day);
+  const tomorrowCal = getCalendarDate(state.day + 1);
 
   const navigateTo = (section: NavSection, previewStore = false) => {
     setActiveNav(section);
@@ -1414,7 +1656,19 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex">
+    <>
+      {showStartMenu ? (
+        <StartMenuScreen
+          state={state}
+          hasExistingProgress={hasExistingProgress}
+          savedSlotsCount={savedSlotsCount}
+          onContinueGame={handleContinueFromStartMenu}
+          onStartNewGame={handleStartNewGameFromMenu}
+          onOpenLoadModal={() => setSaveModalOpen(true)}
+          onOpenSettings={() => setSettingsModalOpen(true)}
+        />
+      ) : (
+        <div className="min-h-screen bg-slate-50 text-slate-900 flex">
       {mobileMenuOpen && (
         <div
           className="fixed inset-0 bg-slate-950/40 z-40 lg:hidden"
@@ -1515,62 +1769,41 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center justify-between pt-3 border-t border-slate-100">
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() =>
-                  setState((prev) => ({ ...prev, soundEnabled: !prev.soundEnabled }))
-                }
-                title={state.soundEnabled ? 'Silenciar sons' : 'Ativar sons'}
-                className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-md transition-colors cursor-pointer"
-                aria-label="Alternar som"
-              >
-                {state.soundEnabled ? (
-                  <Volume2 className="w-4 h-4" />
-                ) : (
-                  <VolumeX className="w-4 h-4" />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={handleExportSave}
-                title="Exportar save JSON"
-                className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-md transition-colors cursor-pointer"
-                aria-label="Exportar save"
-              >
-                <Download className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                title="Importar save JSON"
-                className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-md transition-colors cursor-pointer"
-                aria-label="Importar save"
-              >
-                <Upload className="w-4 h-4" />
-              </button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="application/json"
-                onChange={handleImportSave}
-                className="hidden"
-              />
-            </div>
-
+          <div className="space-y-2 pt-3 border-t border-slate-100">
             <button
               type="button"
-              onClick={handleResetGame}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                confirmReset
-                  ? 'bg-rose-600 text-white hover:bg-rose-700'
-                  : 'text-slate-500 hover:text-rose-700 hover:bg-slate-100'
-              }`}
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setSaveModalOpen(true);
+              }}
+              className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold bg-slate-900 text-white rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
             >
-              <RotateCcw className="w-3.5 h-3.5" />
-              {confirmReset ? 'Confirmar?' : 'Reiniciar'}
+              <Save className="w-3.5 h-3.5" />
+              Guardar / Carregar Jogo
             </button>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setSettingsModalOpen(true);
+                }}
+                className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Settings className="w-3.5 h-3.5 text-slate-600" />
+                Definições
+              </button>
+
+              <button
+                type="button"
+                onClick={handleReturnToStartMenu}
+                className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Home className="w-3.5 h-3.5 text-slate-600" />
+                Início
+              </button>
+            </div>
           </div>
         </div>
       </aside>
@@ -1703,6 +1936,28 @@ export default function App() {
               <span className="hidden sm:inline">Avançar Dia</span>
               <span className="sm:hidden">Avançar</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => setSaveModalOpen(true)}
+              title="Guardar ou carregar jogo (ranhuras, código e ficheiro)"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold bg-white text-slate-800 border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              aria-label="Guardar jogo"
+            >
+              <Save className="w-3.5 h-3.5 text-blue-700" />
+              <span className="hidden md:inline">Guardar</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSettingsModalOpen(true)}
+              title="Abrir definições do simulador"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold bg-white text-slate-800 border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              aria-label="Definições"
+            >
+              <Settings className="w-3.5 h-3.5 text-slate-600" />
+              <span className="hidden lg:inline">Definições</span>
+            </button>
           </div>
 
           <div className="hidden xl:block shrink-0">
@@ -1752,9 +2007,9 @@ export default function App() {
         {!shiftOpen && (
           <div className="bg-amber-50 border-b border-amber-200 px-6 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-950">
             <span>
-              <strong>Expediente encerrado ({formatHour(schedule.closeHour)}):</strong> O horário de
-              trabalho do Dia {state.day} terminou. Avança para o dia seguinte ou prolonga o horário
-              para continuar a trabalhar hoje.
+              <strong>Expediente encerrado ({formatHour(schedule.closeHour)}):</strong> O turno de{' '}
+              {todayCal.compactDateLabel} {todayCal.year} terminou. Avança para o dia seguinte ou
+              prolonga o horário para continuar a trabalhar hoje.
             </span>
             <div className="flex items-center gap-3 shrink-0">
               <button
@@ -1770,7 +2025,7 @@ export default function App() {
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md whitespace-nowrap cursor-pointer"
               >
                 <SkipForward className="w-3.5 h-3.5" />
-                Avançar para o Dia {state.day + 1}
+                Avançar para {tomorrowCal.compactDateLabel}
               </button>
             </div>
           </div>
@@ -1871,6 +2126,43 @@ export default function App() {
           {activeNav === 'conquistas' && <AchievementsPanel state={state} />}
         </main>
       </div>
+    </div>
+      )}
+
+      <SaveManagerModal
+        open={saveModalOpen}
+        state={state}
+        lastSavedAt={lastSavedAt}
+        slots={saveSlots}
+        onClose={() => setSaveModalOpen(false)}
+        onQuickSave={handleQuickSave}
+        onSaveToSlot={handleSaveToSlot}
+        onLoadFromSlot={handleLoadFromSlot}
+        onDeleteSlot={handleDeleteSlot}
+        onExportJson={handleExportSave}
+        onImportJsonFile={handleImportSave}
+        onImportSaveCode={handleImportSaveCode}
+      />
+
+      <SettingsModal
+        open={settingsModalOpen}
+        inGame={!showStartMenu}
+        state={state}
+        userSettings={userSettings}
+        onClose={() => setSettingsModalOpen(false)}
+        onUpdateUserSettings={handleUpdateUserSettings}
+        onToggleSound={() =>
+          setState((prev) => ({ ...prev, soundEnabled: !prev.soundEnabled }))
+        }
+        onToggleGuide={() =>
+          setState((prev) => ({ ...prev, guideDismissed: !prev.guideDismissed }))
+        }
+        onUpdateStoreName={(name) => handleUpdateStoreConfig({ name })}
+        onUpdateSchedule={handleUpdateWorkSchedule}
+        onOpenSaveManager={() => setSaveModalOpen(true)}
+        onReturnToStartMenu={handleReturnToStartMenu}
+        onResetGame={handleResetGameImmediate}
+      />
 
       {toasts.length > 0 && (
         <div className="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0">
@@ -1901,6 +2193,6 @@ export default function App() {
           ))}
         </div>
       )}
-    </div>
+    </>
   );
 }

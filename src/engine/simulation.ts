@@ -27,6 +27,8 @@ import {
   IncomingShipment,
   InventoryItem,
   NotificationToast,
+  PayrollBreakdownItem,
+  PayrollRecord,
   ProductCategory,
   ProductDef,
   SupplierLogisticsTier,
@@ -36,6 +38,7 @@ import {
 import { formatClockTime, formatCurrency, getCalendarDate } from '../utils/format';
 
 export const SAVE_STORAGE_KEY = 'mercato_ecommerce_sim_v1';
+export const SAVE_SLOTS_STORAGE_KEY = 'mercato_ecommerce_save_slots_v1';
 export const CORPORATE_TAX_RATE = 0.18;
 export const DEFAULT_WORK_SCHEDULE: WorkSchedule = {
   openHour: 9,
@@ -243,7 +246,6 @@ export function getCashDiagnosis(state: GameState): {
 
   if (fixed.total > avgRev && state.day > 2) {
     const biggestParts: string[] = [];
-    if (fixed.salaries > 0) biggestParts.push(`Salários (${formatCurrency(fixed.salaries)}/dia)`);
     if (fixed.warehouseRent > 0)
       biggestParts.push(`Renda armazém (${formatCurrency(fixed.warehouseRent)}/dia)`);
     if (fixed.loanPayments > 0)
@@ -258,10 +260,18 @@ export function getCashDiagnosis(state: GameState): {
     );
   }
 
+  const lastPayroll = (state.payrollHistory ?? [])[0];
+  if (lastPayroll && state.day - lastPayroll.dayPaid <= 5 && lastPayroll.totalPaid > 0) {
+    reasons.push(
+      `Folha de Pagamentos processada em ${lastPayroll.dateLabel} (${lastPayroll.monthLabel}): -${formatCurrency(lastPayroll.totalPaid, 2)} para ${lastPayroll.staffCount} colaboradores.`
+    );
+  }
+
   const lastTax = (state.taxHistory ?? [])[0];
   if (lastTax && state.day - lastTax.dayPaid <= 5 && lastTax.taxPaid + lastTax.investorDividends > 0) {
+    const taxDate = getCalendarDate(lastTax.dayPaid).shortDateLabel;
     reasons.push(
-      `Fecho fiscal recente no Dia ${lastTax.dayPaid}: IRC de ${formatCurrency(lastTax.taxPaid)}${
+      `Fecho fiscal recente em ${taxDate}: IRC de ${formatCurrency(lastTax.taxPaid)}${
         lastTax.investorDividends > 0
           ? ` + dividendos de ${formatCurrency(lastTax.investorDividends)}`
           : ''
@@ -560,13 +570,46 @@ export function getPriceCompetitiveness(
   return { label: 'Excessivo', multiplier: 0.25, tone: 'rose' };
 }
 
+export function getMonthlyPayroll(state: GameState): {
+  totalMonthly: number;
+  staffCount: number;
+  breakdown: PayrollBreakdownItem[];
+} {
+  const breakdown: PayrollBreakdownItem[] = [];
+  let totalMonthly = 0;
+  let staffCount = 0;
+
+  for (const role of STAFF_ROLES) {
+    const level = state.staffLevels[role.id] ?? 0;
+    const amount = level * role.dailySalaryPerLevel * 30;
+    if (level > 0) {
+      totalMonthly += amount;
+      staffCount += level;
+      breakdown.push({
+        roleId: role.id,
+        roleName: role.name,
+        level,
+        amount,
+      });
+    }
+  }
+
+  return {
+    totalMonthly: Math.round(totalMonthly * 100) / 100,
+    staffCount,
+    breakdown,
+  };
+}
+
 export function getDailyFixedCosts(state: GameState): {
   warehouseRent: number;
   warehouseUpgrades: number;
   storeHosting: number;
   carrierFixed: number;
   marketsCompliance: number;
-  salaries: number;
+  salaries: number; // 0 diariamente (salários pagos na Folha de Pagamentos dia 28)
+  monthlyPayroll: number;
+  dailyPayrollAccrual: number;
   overtimeCost: number;
   loanPayments: number;
   total: number;
@@ -583,11 +626,11 @@ export function getDailyFixedCosts(state: GameState): {
     (sum, m) => (unlockedMarkets.includes(m.id) ? sum + m.dailyComplianceCost : sum),
     0
   );
-  const salaries = STAFF_ROLES.reduce(
-    (sum, role) => sum + state.staffLevels[role.id] * role.dailySalaryPerLevel,
-    0
-  );
-  const { overtimeCost } = getWorkScheduleImpact(getWorkSchedule(state), salaries);
+  const calendar = getCalendarDate(state.day);
+  const monthlyPayroll = getMonthlyPayroll(state).totalMonthly;
+  const dailyPayrollAccrual =
+    monthlyPayroll > 0 ? Math.round((monthlyPayroll / calendar.daysInMonth) * 100) / 100 : 0;
+  const { overtimeCost } = getWorkScheduleImpact(getWorkSchedule(state), dailyPayrollAccrual);
   const loanPayments = state.loans.reduce((sum, loan) => sum + loan.dailyPayment, 0);
 
   return {
@@ -596,7 +639,9 @@ export function getDailyFixedCosts(state: GameState): {
     storeHosting,
     carrierFixed,
     marketsCompliance,
-    salaries,
+    salaries: 0,
+    monthlyPayroll,
+    dailyPayrollAccrual,
     overtimeCost,
     loanPayments,
     total:
@@ -606,7 +651,6 @@ export function getDailyFixedCosts(state: GameState): {
           storeHosting +
           carrierFixed +
           marketsCompliance +
-          salaries +
           overtimeCost +
           loanPayments) *
           100
@@ -756,6 +800,8 @@ export function createInitialGameState(): GameState {
     completedInvestorRounds: [],
     monthProfitAccumulator: 0,
     taxHistory: [],
+    accruedPayroll: 0,
+    payrollHistory: [],
     staffLevels: {
       armazem: 0,
       marketing: 0,
@@ -1393,10 +1439,13 @@ export function advanceSimulationDay(prev: GameState): DayTickResult {
   let brandAwareness = working.brandAwareness;
   let customerRating = working.customerRating;
   let monthProfitAccumulator = working.monthProfitAccumulator ?? 0;
+  let accruedPayroll = working.accruedPayroll ?? 0;
   const taxHistory = [...(working.taxHistory ?? [])];
+  const payrollHistory: PayrollRecord[] = [...(working.payrollHistory ?? [])];
   const stats = { ...working.stats };
   const marketPriceFactors = { ...working.marketPriceFactors };
   const newTx: CashTransaction[] = [];
+  const closingCal = getCalendarDate(closingDay);
 
   // 1. Settle end-of-day returns, fixed costs, variable shipping, and loans for closingDay
   const dispatchCapacity = getDailyDispatchCapacity(working);
@@ -1424,7 +1473,7 @@ export function advanceSimulationDay(prev: GameState): DayTickResult {
         closingDay,
         'outros',
         'Devoluções de Clientes',
-        `Taxa de devolução ${(baseReturnRate * 100).toFixed(1)}% sobre vendas do Dia ${closingDay}`,
+        `Taxa de devolução ${(baseReturnRate * 100).toFixed(1)}% sobre vendas de ${closingCal.shortDateLabel}`,
         -returnRefunds,
         cash
       )
@@ -1474,22 +1523,21 @@ export function advanceSimulationDay(prev: GameState): DayTickResult {
     }
   }
 
-  const operatingExpenses =
+  const dailyOperatingExpenses =
     Math.round(
       (fixedCosts.warehouseRent +
         fixedCosts.warehouseUpgrades +
         fixedCosts.storeHosting +
         fixedCosts.carrierFixed +
         fixedCosts.marketsCompliance +
-        fixedCosts.salaries +
         fixedCosts.overtimeCost +
         loanPaidToday +
         today.shippingVarCost) *
         100
     ) / 100;
 
-  if (operatingExpenses > 0) {
-    cash = Math.round((cash - operatingExpenses) * 100) / 100;
+  if (dailyOperatingExpenses > 0) {
+    cash = Math.round((cash - dailyOperatingExpenses) * 100) / 100;
     const parts: string[] = [];
     if (fixedCosts.warehouseRent > 0) parts.push(`Renda ${formatCurrency(fixedCosts.warehouseRent)}`);
     if (fixedCosts.warehouseUpgrades > 0)
@@ -1498,7 +1546,6 @@ export function advanceSimulationDay(prev: GameState): DayTickResult {
     if (fixedCosts.carrierFixed > 0) parts.push(`Transp. ${formatCurrency(fixedCosts.carrierFixed)}`);
     if (fixedCosts.marketsCompliance > 0)
       parts.push(`Mercados ${formatCurrency(fixedCosts.marketsCompliance)}`);
-    if (fixedCosts.salaries > 0) parts.push(`Salários ${formatCurrency(fixedCosts.salaries)}`);
     if (fixedCosts.overtimeCost > 0)
       parts.push(`Horas Extra ${formatCurrency(fixedCosts.overtimeCost, 2)}`);
     if (loanPaidToday > 0) parts.push(`Crédito ${formatCurrency(loanPaidToday, 2)}`);
@@ -1508,22 +1555,81 @@ export function advanceSimulationDay(prev: GameState): DayTickResult {
       createCashTx(
         closingDay,
         'custos_fixos',
-        `Custos Operacionais (Dia ${closingDay})`,
+        `Custos Operacionais (${closingCal.shortDateLabel})`,
         parts.join(' · '),
-        -operatingExpenses,
+        -dailyOperatingExpenses,
         cash
       )
     );
   }
 
+  // 1b. Accrue monthly payroll daily and settle on the 28th of every calendar month
+  const payrollInfo = getMonthlyPayroll(working);
+  if (fixedCosts.dailyPayrollAccrual > 0) {
+    accruedPayroll = Math.round((accruedPayroll + fixedCosts.dailyPayrollAccrual) * 100) / 100;
+  }
+
+  let payrollPaidToday = 0;
+  if (closingCal.isPayrollDay) {
+    payrollPaidToday = Math.round(accruedPayroll * 100) / 100;
+    if (payrollPaidToday > 0) {
+      cash = Math.round((cash - payrollPaidToday) * 100) / 100;
+      const monthLabel = `${closingCal.monthName} ${closingCal.year}`;
+      const scale =
+        payrollInfo.totalMonthly > 0 ? payrollPaidToday / payrollInfo.totalMonthly : 1;
+      const breakdown: PayrollBreakdownItem[] = payrollInfo.breakdown.map((item) => ({
+        ...item,
+        amount: Math.round(item.amount * scale * 100) / 100,
+      }));
+
+      payrollHistory.unshift({
+        id: `pay_${closingDay}_${closingCal.isoDate}`,
+        monthLabel,
+        dayPaid: closingDay,
+        dateLabel: closingCal.shortDateLabel,
+        totalPaid: payrollPaidToday,
+        staffCount: payrollInfo.staffCount,
+        breakdown,
+      });
+
+      newTx.push(
+        createCashTx(
+          closingDay,
+          'custos_fixos',
+          `Folha de Pagamentos — ${monthLabel}`,
+          `${payrollInfo.staffCount} ${
+            payrollInfo.staffCount === 1 ? 'colaborador' : 'colaboradores'
+          } · Dia 28 (${closingCal.shortDateLabel})`,
+          -payrollPaidToday,
+          cash
+        )
+      );
+
+      toasts.push({
+        id: `payroll_${closingDay}`,
+        title: `Folha de Pagamentos — ${monthLabel}`,
+        detail: `Salários processados em ${closingCal.shortDateLabel}: -${formatCurrency(
+          payrollPaidToday,
+          2
+        )} (${payrollInfo.staffCount} ${
+          payrollInfo.staffCount === 1 ? 'colaborador' : 'colaboradores'
+        }).`,
+        tone: 'info',
+      });
+    }
+    accruedPayroll = 0;
+  }
+
+  const operatingExpenses = Math.round((dailyOperatingExpenses + payrollPaidToday) * 100) / 100;
   const dayNetProfit = Math.round((netSalesRevenue - today.cogs - operatingExpenses) * 100) / 100;
   monthProfitAccumulator = Math.round((monthProfitAccumulator + dayNetProfit) * 100) / 100;
   stats.totalProfit = Math.round((stats.totalProfit + dayNetProfit) * 100) / 100;
   xp += today.orders * 4 + Math.floor(netSalesRevenue / 150) + 10;
 
-  // 2. Monthly Corporate Tax & Investor Dividends Settlement (every 30 days)
-  if (closingDay % 30 === 0) {
-    const monthNumber = Math.floor(closingDay / 30);
+  // 2. Monthly Corporate Tax & Investor Dividends Settlement (real last day of each calendar month)
+  if (closingCal.isLastDayOfMonth) {
+    const monthNumber = (closingCal.year - 2026) * 12 + closingCal.monthIndex + 1;
+    const monthLabel = `${closingCal.monthName} ${closingCal.year}`;
     const taxableProfit = Math.max(0, monthProfitAccumulator);
     const taxPaid = Math.round(taxableProfit * CORPORATE_TAX_RATE * 100) / 100;
     const investorEquity = Math.max(0, 100 - (working.founderEquityPercent ?? 100));
@@ -1538,7 +1644,7 @@ export function advanceSimulationDay(prev: GameState): DayTickResult {
         createCashTx(
           closingDay,
           'impostos',
-          `Fecho Fiscal — Mês ${monthNumber}`,
+          `Fecho Fiscal — ${monthLabel}`,
           `IRC (18%): ${formatCurrency(taxPaid)}${
             investorDividends > 0 ? ` · Dividendos: ${formatCurrency(investorDividends)}` : ''
           }`,
@@ -1548,7 +1654,7 @@ export function advanceSimulationDay(prev: GameState): DayTickResult {
       );
       toasts.push({
         id: `tax_${closingDay}`,
-        title: `Fecho Contabilístico — Mês ${monthNumber}`,
+        title: `Fecho Contabilístico — ${monthLabel}`,
         detail: `IRC pago: ${formatCurrency(taxPaid)}${
           investorDividends > 0 ? ` · Dividendos investidores: ${formatCurrency(investorDividends)}` : ''
         }.`,
@@ -1558,6 +1664,7 @@ export function advanceSimulationDay(prev: GameState): DayTickResult {
 
     taxHistory.unshift({
       monthNumber,
+      monthLabel,
       dayPaid: closingDay,
       taxableProfit,
       taxPaid,
@@ -1772,6 +1879,8 @@ export function advanceSimulationDay(prev: GameState): DayTickResult {
     lastDilemmaDay,
     monthProfitAccumulator,
     taxHistory: taxHistory.slice(0, 12),
+    accruedPayroll,
+    payrollHistory: payrollHistory.slice(0, 24),
     activeEvent,
     loans: nextLoans,
     financialHistory: [...working.financialHistory.slice(-44), financialRecord],
