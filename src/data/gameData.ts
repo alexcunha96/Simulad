@@ -1390,6 +1390,24 @@ export const LOAN_OFFERS: LoanOfferDef[] = [
     durationDays: 60,
     minCompanyLevel: 3,
   },
+  {
+    id: 'loan_corporate',
+    name: 'Linha Corporativa Europeia',
+    description: 'Crédito empresarial de médio porte para stock de veículos elétricos e expansão internacional.',
+    principal: 250000,
+    interestRate: 0.16,
+    durationDays: 75,
+    minCompanyLevel: 5,
+  },
+  {
+    id: 'loan_syndicated',
+    name: 'Crédito Sindicado de Expansão',
+    description: 'Financiamento bancário de alto volume garantido pela avaliação do grupo para megacentros e lotes massivos.',
+    principal: 1500000,
+    interestRate: 0.15,
+    durationDays: 90,
+    minCompanyLevel: 7,
+  },
 ];
 
 export const MARKET_EVENTS: MarketEventDef[] = [

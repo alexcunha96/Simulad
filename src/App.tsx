@@ -76,6 +76,7 @@ import {
   createInitialEmpireState,
   createInitialGameState,
   getCashDiagnosis,
+  getEmergencyRescuePackage,
   getEmpire,
   getEmpireBonuses,
   getNextWarehouseAnnexCost,
@@ -1489,7 +1490,7 @@ export default function App() {
 
   const handleTakeLoan = (offer: LoanOfferDef) => {
     if (!ensureWorkingHours()) return;
-    if (state.loans.length >= 2) return;
+    if (state.loans.length >= 3) return;
     const totalPayback = Math.round(offer.principal * (1 + offer.interestRate));
     const dailyPayment = Math.round((totalPayback / offer.durationDays) * 100) / 100;
 
@@ -1531,6 +1532,54 @@ export default function App() {
         title: `Financiamento depositado: ${formatCurrency(offer.principal)}`,
         detail: `Prestação diária de ${formatCurrency(dailyPayment, 2)} durante ${offer.durationDays} dias.`,
         tone: 'info',
+      },
+    ]);
+  };
+
+  const handleActivateEmergencyRescue = () => {
+    if (state.cash >= 0) return;
+    const pkg = getEmergencyRescuePackage(state);
+
+    playSound('buy', state.soundEnabled);
+    setState((prev) => {
+      if (prev.cash >= 0) return prev;
+      const freshPkg = getEmergencyRescuePackage(prev);
+      const nextCash = Math.round((prev.cash + freshPkg.principal) * 100) / 100;
+      return {
+        ...prev,
+        cash: nextCash,
+        cashLedger: [
+          createCashTx(
+            prev.day,
+            'financiamento',
+            'Linha de Resgate & Reestruturação Bancária',
+            `Liquidez de emergência · prestação ${formatCurrency(freshPkg.dailyPayment, 2)}/dia durante ${freshPkg.durationDays}d`,
+            freshPkg.principal,
+            nextCash
+          ),
+          ...(prev.cashLedger ?? []),
+        ].slice(0, 100),
+        loans: [
+          ...prev.loans,
+          {
+            id: `loan_rescue_${Date.now()}`,
+            offerId: 'loan_emergency_rescue',
+            name: 'Linha de Resgate Bancário (90d)',
+            principal: freshPkg.principal,
+            remainingBalance: freshPkg.totalPayback,
+            dailyPayment: freshPkg.dailyPayment,
+            daysLeft: freshPkg.durationDays,
+          },
+        ],
+      };
+    });
+
+    pushToasts([
+      {
+        id: `rescue_${Date.now()}`,
+        title: `Resgate bancário depositado: +${formatCurrency(pkg.principal)}`,
+        detail: `Saldo imediato de ${formatCurrency(pkg.resultingCash, 2)}. Vai já aos Fornecedores repor stock!`,
+        tone: 'success',
       },
     ]);
   };
@@ -2923,18 +2972,27 @@ export default function App() {
         )}
 
         {state.cash < 0 && (
-          <div className="bg-rose-50 border-b border-rose-200 px-6 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-rose-900">
+          <div className="bg-rose-50 border-b border-rose-200 px-6 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-rose-900">
             <span>
               <strong>Saldo negativo ({formatCurrency(state.cash, 2)}):</strong>{' '}
               {getCashDiagnosis(state).headline}
             </span>
-            <button
-              type="button"
-              onClick={() => navigateTo('gestao')}
-              className="font-semibold underline whitespace-nowrap self-start sm:self-auto cursor-pointer"
-            >
-              Ver Extrato de Movimentos
-            </button>
+            <div className="flex items-center gap-3 self-start sm:self-auto shrink-0">
+              <button
+                type="button"
+                onClick={() => navigateTo('gestao')}
+                className="px-3 py-1.5 rounded-lg bg-rose-700 text-white font-semibold hover:bg-rose-800 transition-colors whitespace-nowrap cursor-pointer"
+              >
+                Plano de Resgate
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateTo('gestao')}
+                className="font-semibold underline whitespace-nowrap cursor-pointer"
+              >
+                Ver Extrato
+              </button>
+            </div>
           </div>
         )}
 
@@ -3012,6 +3070,8 @@ export default function App() {
               onTakeLoan={handleTakeLoan}
               onRepayLoan={handleRepayLoan}
               onRaiseInvestment={handleRaiseInvestment}
+              onActivateEmergencyRescue={handleActivateEmergencyRescue}
+              onNavigate={(sec) => navigateTo(sec)}
             />
           )}
 

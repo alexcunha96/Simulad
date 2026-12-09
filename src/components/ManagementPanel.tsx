@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   Briefcase,
   CalendarDays,
   Check,
   Landmark,
+  LifeBuoy,
   ListOrdered,
   Lock,
   Receipt,
@@ -16,6 +18,8 @@ import {
   calculateCompanyValuation,
   getCashDiagnosis,
   getDailyFixedCosts,
+  getEmergencyRescuePackage,
+  getEmpire,
   getEmpireBonuses,
   getMonthlyPayroll,
 } from '../engine/simulation';
@@ -24,6 +28,7 @@ import {
   GameState,
   InvestorRoundDef,
   LoanOfferDef,
+  NavSection,
   StaffRoleDef,
 } from '../types/game';
 import {
@@ -39,6 +44,8 @@ interface ManagementPanelProps {
   onTakeLoan: (offer: LoanOfferDef) => void;
   onRepayLoan: (loanId: string) => void;
   onRaiseInvestment: (round: InvestorRoundDef, cashOffer: number) => void;
+  onActivateEmergencyRescue: () => void;
+  onNavigate: (section: NavSection) => void;
 }
 
 const TX_CATEGORY_LABELS: Record<CashTransaction['category'], string> = {
@@ -58,6 +65,8 @@ export function ManagementPanel({
   onTakeLoan,
   onRepayLoan,
   onRaiseInvestment,
+  onActivateEmergencyRescue,
+  onNavigate,
 }: ManagementPanelProps) {
   const [ledgerFilter, setLedgerFilter] = useState<
     'todos' | 'entradas' | 'saidas' | 'custos_fixos' | 'impostos'
@@ -69,6 +78,12 @@ export function ManagementPanel({
   const nextPayrollCal = getCalendarDate(calendar.nextPayrollSimDay);
   const monthEndCal = getCalendarDate(calendar.monthEndSimDay);
   const diagnosis = getCashDiagnosis(state);
+  const rescuePkg = state.cash < 0 ? getEmergencyRescuePackage(state) : null;
+  const empire = getEmpire(state);
+  const stockPortfolioValue = (empire.ipo?.marketStocks ?? []).reduce(
+    (s, st) => s + st.sharesOwned * st.price,
+    0
+  );
   const ledger = state.cashLedger ?? [];
   const filteredLedger = ledger.filter((tx) => {
     if (ledgerFilter === 'entradas') return tx.amount > 0;
@@ -108,8 +123,85 @@ export function ManagementPanel({
         </p>
       </div>
 
-      {/* Live Cash Flow Diagnosis when cash is low or negative */}
-      {state.cash < 250 && (
+      {/* Emergency Rescue & Restructuring Plan when in negative cash */}
+      {rescuePkg && (
+        <section className="bg-rose-50/90 border border-rose-200 rounded-xl p-5 sm:p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 text-base font-semibold text-rose-950">
+                <LifeBuoy className="w-5 h-5 text-rose-700 shrink-0" />
+                Plano de Resgate & Reestruturação Bancária
+              </div>
+              <p className="text-xs text-rose-900 leading-relaxed max-w-2xl">
+                A tua conta está em saldo negativo ({formatCurrency(state.cash, 2)}), impedindo a
+                reposição de stock. Com base na avaliação da empresa ({formatCurrency(valuation)}),
+                o banco aprova uma linha de emergência imediata para liquidar o descoberto e voltar
+                a comprar mercadoria.
+              </p>
+            </div>
+          </div>
+
+          <ul className="space-y-1 text-xs text-rose-900/90 list-disc pl-5">
+            {diagnosis.reasons.map((reason, idx) => (
+              <li key={idx} className="leading-relaxed">
+                {reason}
+              </li>
+            ))}
+          </ul>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="bg-white border border-rose-200/80 rounded-lg p-3.5">
+              <span className="text-[11px] text-slate-500 block">Capital Injetado</span>
+              <span className="text-base font-mono tabular-nums font-semibold text-slate-900">
+                +{formatCurrency(rescuePkg.principal)}
+              </span>
+            </div>
+            <div className="bg-white border border-rose-200/80 rounded-lg p-3.5">
+              <span className="text-[11px] text-slate-500 block">Saldo Imediato Após Resgate</span>
+              <span className="text-base font-mono tabular-nums font-semibold text-emerald-700">
+                +{formatCurrency(rescuePkg.resultingCash, 2)}
+              </span>
+            </div>
+            <div className="bg-white border border-rose-200/80 rounded-lg p-3.5">
+              <span className="text-[11px] text-slate-500 block">
+                Prestação ({rescuePkg.durationDays} dias · {Math.round(rescuePkg.interestRate * 100)}%)
+              </span>
+              <span className="text-base font-mono tabular-nums font-semibold text-slate-900">
+                {formatCurrency(rescuePkg.dailyPayment, 2)}/dia
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            <button
+              type="button"
+              onClick={onActivateEmergencyRescue}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg bg-rose-700 text-white hover:bg-rose-800 transition-colors cursor-pointer"
+            >
+              <LifeBuoy className="w-4 h-4" />
+              Ativar Linha de Resgate (+{formatCurrency(rescuePkg.principal)})
+            </button>
+
+            {stockPortfolioValue > 0 && (
+              <button
+                type="button"
+                onClick={() => onNavigate('imperio')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold rounded-lg bg-white border border-rose-300 text-rose-900 hover:bg-rose-100/70 transition-colors cursor-pointer"
+              >
+                Vender Ações em Bolsa ({formatCurrency(stockPortfolioValue)})
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+
+            <span className="text-[11px] text-rose-800">
+              Podes amortizar o crédito antecipadamente assim que o stock volte a gerar vendas.
+            </span>
+          </div>
+        </section>
+      )}
+
+      {/* Live Cash Flow Diagnosis when cash is low (but positive) */}
+      {state.cash >= 0 && state.cash < 250 && (
         <div className="bg-amber-50/80 border border-amber-200 rounded-xl p-5 space-y-2">
           <div className="flex items-center gap-2 text-sm font-semibold text-amber-950">
             <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
@@ -757,7 +849,7 @@ export function ManagementPanel({
             Banco & Financiamento Empresarial
           </h3>
           <p className="text-xs text-slate-500">
-            Solicita capital sem ceder participação na empresa (máximo 2 créditos em simultâneo)
+            Solicita capital sem ceder participação na empresa (máximo 3 créditos em simultâneo)
           </p>
         </div>
 
@@ -804,7 +896,7 @@ export function ManagementPanel({
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {LOAN_OFFERS.map((offer) => {
             const locked = state.companyLevel < offer.minCompanyLevel;
-            const maxReached = state.loans.length >= 2;
+            const maxReached = state.loans.length >= 3;
             const totalPayback = Math.round(offer.principal * (1 + offer.interestRate));
             const dailyInstallment = Math.round((totalPayback / offer.durationDays) * 100) / 100;
 
@@ -860,7 +952,7 @@ export function ManagementPanel({
                         : 'bg-slate-100 text-slate-400 cursor-not-allowed'
                     }`}
                   >
-                    {maxReached ? 'Limite de 2 créditos atingido' : 'Contratar Financiamento'}
+                    {maxReached ? 'Limite de 3 créditos atingido' : 'Contratar Financiamento'}
                   </button>
                 )}
               </div>

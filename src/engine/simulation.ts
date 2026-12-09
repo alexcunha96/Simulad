@@ -315,6 +315,45 @@ export function getCashDiagnosis(state: GameState): {
   };
 }
 
+export interface EmergencyRescuePackage {
+  principal: number;
+  interestRate: number;
+  durationDays: number;
+  totalPayback: number;
+  dailyPayment: number;
+  resultingCash: number;
+  workingCapitalBuffer: number;
+}
+
+export function getEmergencyRescuePackage(state: GameState): EmergencyRescuePackage {
+  const debtToClear = Math.max(0, -state.cash);
+  const valuation = calculateCompanyValuation(state);
+  const fixedCosts = getDailyFixedCosts(state);
+  const workingCapitalBuffer = Math.max(
+    15000,
+    Math.min(2_000_000, Math.round(Math.max(valuation * 0.025, fixedCosts.total * 12)))
+  );
+  const principal = Math.max(
+    25000,
+    Math.ceil((debtToClear + workingCapitalBuffer) / 5000) * 5000
+  );
+  const interestRate = 0.14;
+  const durationDays = 90;
+  const totalPayback = Math.round(principal * (1 + interestRate));
+  const dailyPayment = Math.round((totalPayback / durationDays) * 100) / 100;
+  const resultingCash = Math.round((state.cash + principal) * 100) / 100;
+
+  return {
+    principal,
+    interestRate,
+    durationDays,
+    totalPayback,
+    dailyPayment,
+    resultingCash,
+    workingCapitalBuffer,
+  };
+}
+
 export function getAllProducts(state: GameState): ProductDef[] {
   return [...PRODUCTS, ...(state.customProducts ?? [])];
 }
