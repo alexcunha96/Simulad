@@ -13,12 +13,15 @@ Um simulador completo de gestão de comércio eletrónico construído com **Reac
 
 ## Publicar no GitHub Pages (Importante)
 
-Como este projeto usa **React + TypeScript + Vite**, o GitHub Pages não consegue abrir o código-fonte diretamente a partir da branch `main` (fica uma página em branco). O repositório já inclui um workflow automático em `.github/workflows/deploy.yml` para compilar e publicar o jogo:
+A versão pronta e compilada do jogo está automaticamente guardada na pasta **`docs/`** (para funcionar mesmo sem GitHub Actions):
 
-1. Envia todos os ficheiros para o teu repositório no GitHub (incluindo a pasta `.github/workflows/deploy.yml`).
+1. Envia o projeto para o teu repositório **público** no GitHub.
 2. No GitHub, abre **Settings → Pages**.
-3. Em **Build and deployment → Source**, escolhe **GitHub Actions** (em vez de *Deploy from a branch*).
-4. Aguarda ~1 minuto no separador **Actions** até o workflow **Deploy to GitHub Pages** ficar verde — o link do jogo ficará logo funcional.
+3. Em **Build and deployment → Source**, escolhe **Deploy from a branch**.
+4. Em **Branch**, escolhe **`main`** (ou `master`) e na pasta ao lado escolhe **`/docs`** (não deixes em `/ (root)`!) e carrega em **Save**.
+5. Aguarda ~30 a 60 segundos e atualiza a página: o GitHub vai gerar o link funcional do jogo.
+
+*(Opcionalmente, o projeto também inclui `.github/workflows/deploy.yml` se preferires usar **Source → GitHub Actions**.)*
 
 ## Executar Localmente
 

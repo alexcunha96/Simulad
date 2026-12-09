@@ -11,27 +11,34 @@ export default defineConfig(({command}) => {
     plugins: [
       react(),
       tailwindcss(),
-      // Copies src/assets into dist/ and adds .nojekyll + 404.html for GitHub Pages
+      // Prepares dist/ (.nojekyll + 404.html) and mirrors the production build to docs/
+      // so GitHub Pages works directly via "Deploy from a branch -> main -> /docs"
       {
-        name: 'copy-unbundled-src-assets',
+        name: 'prepare-github-pages',
         apply: 'build',
         closeBundle(error?: Error): void {
           if (error) {
             return;
           }
           const distDir = path.resolve(rootDir, 'dist');
-          const srcAssets = path.resolve(rootDir, 'src/assets');
-          const distAssets = path.resolve(distDir, 'src/assets');
-          if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
-            fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+          if (!fs.existsSync(distDir)) {
+            return;
           }
-          if (fs.existsSync(distDir)) {
-            fs.writeFileSync(path.resolve(distDir, '.nojekyll'), '');
-            const indexHtml = path.resolve(distDir, 'index.html');
-            const notFoundHtml = path.resolve(distDir, '404.html');
-            if (fs.existsSync(indexHtml)) {
-              fs.copyFileSync(indexHtml, notFoundHtml);
-            }
+          fs.writeFileSync(path.resolve(distDir, '.nojekyll'), '');
+          const indexHtml = path.resolve(distDir, 'index.html');
+          const notFoundHtml = path.resolve(distDir, '404.html');
+          if (fs.existsSync(indexHtml)) {
+            fs.copyFileSync(indexHtml, notFoundHtml);
+          }
+
+          if (process.env.GITHUB_ACTIONS !== 'true') {
+            const docsDir = path.resolve(rootDir, 'docs');
+            fs.rmSync(docsDir, {recursive: true, force: true});
+            fs.cpSync(distDir, docsDir, {
+              recursive: true,
+              force: true,
+              filter: (src) => !src.includes(`${path.sep}aistudio`),
+            });
           }
         },
       },
